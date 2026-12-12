@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - anan-tts-dev
+    paths:
+      - 'MoeSaiVoice_Source_Fixed.zip'
 
 permissions:
   contents: write
