@@ -24,18 +24,22 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Build APK
+      - name: Set up Gradle
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Extract Android project
         run: |
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug
-          else
-            echo "Android project source is not uploaded yet."
-            exit 1
-          fi
+          unzip -q MoeSaiVoice_Source.zip -d source
+          test -f source/settings.gradle.kts
+
+      - name: Build APK
+        working-directory: source
+        run: gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MoeSaiVoice-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: source/app/build/outputs/apk/debug/*.apk
