@@ -1,4 +1,3 @@
-
 name: Build MoeSaiVoice APK
 
 on:
@@ -36,10 +35,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Check source ZIP
+        run: |
+          ls -lah
+          test -f MoeSaiVoice_Source.zip
+
       - name: Extract Android project
         run: |
           unzip -q MoeSaiVoice_Source.zip -d source
           test -f source/settings.gradle.kts
+          test -f source/app/build.gradle.kts
 
       - name: Build APK
         working-directory: source
@@ -50,3 +55,4 @@ jobs:
         with:
           name: MoeSaiVoice-debug-apk
           path: source/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
