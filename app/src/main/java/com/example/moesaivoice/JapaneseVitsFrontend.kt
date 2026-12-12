@@ -2,7 +2,6 @@ package com.example.moesaivoice
 
 import com.nekospeak.tts.engine.OpenJtalkWrapper
 import org.json.JSONObject
-import java.util.Locale
 
 /**
  * Kotlin port of the Japanese portion of Plachtaa/CjangCjengh's
@@ -80,9 +79,8 @@ class JapaneseVitsFrontend(
                 for (i in labels.indices) {
                     val label = labels[i]
                     val phoneme = Regex("-([^+]*)\\+").find(label)?.groupValues?.getOrNull(1) ?: continue
-                    if (phoneme !in listOf("sil", "pau")) {
-                        out.append(phoneme.replace("ch", "ʧ").replace("sh", "ʃ").replace("cl", "Q"))
-                    }
+                    if (phoneme == "sil" || phoneme == "pau") continue
+                    out.append(phoneme.replace("ch", "ʧ").replace("sh", "ʃ").replace("cl", "Q"))
                     val a1 = Regex("/A:(-?[0-9]+)\\+").find(label)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: continue
                     val a2 = Regex("\\+([0-9]+)\\+").find(label)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: continue
                     val a3 = Regex("\\+([0-9]+)/").find(label)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: continue
