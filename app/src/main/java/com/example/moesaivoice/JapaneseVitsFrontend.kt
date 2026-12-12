@@ -57,9 +57,7 @@ class JapaneseVitsFrontend(
                 .replace("...", "…") + " "
         }
         result = result.trimEnd()
-        if (result.isNotEmpty() && !Regex("[^\\.,!\\?\\-…~]$").containsMatchIn(result)) {
-            result += "."
-        } else if (result.isNotEmpty() && Regex("[^\\.,!\\?\\-…~]$").containsMatchIn(result)) {
+        if (result.isNotEmpty() && Regex("[^\\.,!\\?\\-…~]$").containsMatchIn(result)) {
             result += "."
         }
         return result
