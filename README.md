@@ -4,7 +4,7 @@ MoeSaiVoice 需要额外导入角色 VITS 模型才能使用。
 
 模型下载
 
-模型X@Xialovebzy
+模型X:@Xialovebzy
 
 导入步骤
 
