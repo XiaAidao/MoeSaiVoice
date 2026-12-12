@@ -42,7 +42,7 @@ class OpenJtalkWrapper {
                 ZipInputStream(context.assets.open("open_jtalk_dic.zip")).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
-                        val name = entry.name.replace('\\\\', '/')
+                        val name = entry.name.replace("\\\\", "/")
                         if (name.startsWith("/") || name.split('/').any { it == ".." }) {
                             error("字典压缩包包含不安全路径")
                         }
