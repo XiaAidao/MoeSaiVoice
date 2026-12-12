@@ -29,7 +29,7 @@ class OpenJtalkWrapper {
     @Volatile private var ready = false
 
     @Synchronized
-    fun initialize(context: Context): Boolean {
+    fun initializeWithDictionary(context: Context): Boolean {
         if (ready) return true
         if (!loaded) return false
 
