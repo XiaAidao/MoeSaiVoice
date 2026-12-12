@@ -1,10 +1,12 @@
 package com.example.moesaivoice
 
-import ai.onnxruntime.NodeInfo
+import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.TensorInfo
 import android.app.Activity
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -13,8 +15,14 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import com.nekospeak.tts.engine.OpenJtalkWrapper
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.LongBuffer
 import java.util.zip.ZipInputStream
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
     private val roles = listOf(
@@ -26,6 +34,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var japaneseInput: EditText
     private val requestZip = 4102
+    private val requestSave = 4103
+    @Volatile private var lastWav: ByteArray? = null
+    @Volatile private var lastPcm: ShortArray? = null
+    @Volatile private var lastSampleRate = 22050
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,27 +75,30 @@ class MainActivity : AppCompatActivity() {
             }
         }, matchWidth())
 
-        root.addView(Button(this).apply {
-            text = "检查所选角色 ONNX 结构"
-            setOnClickListener { inspectSelectedModel() }
-        }, matchWidth())
-
         root.addView(TextView(this).apply {
-            text = "日语测试文本（先验证模型前端）"
+            text = "日语文本"
             textSize = 14f
             setPadding(0, 14, 0, 4)
         }, matchWidth())
         japaneseInput = EditText(this).apply {
-            setText("シェリーちゃんをいじめないで")
+            setText("シェリーちゃんをいじめないで！")
             minLines = 2
-            maxLines = 3
+            maxLines = 4
             gravity = Gravity.TOP
         }
         root.addView(japaneseInput, matchWidth())
 
         root.addView(Button(this).apply {
-            text = "测试 OpenJTalk 日语前端"
-            setOnClickListener { testJapaneseFrontend() }
+            text = "合成语音（本地 ONNX）"
+            setOnClickListener { synthesizeSelectedRole() }
+        }, matchWidth())
+        root.addView(Button(this).apply {
+            text = "播放生成的语音"
+            setOnClickListener { playGeneratedAudio() }
+        }, matchWidth())
+        root.addView(Button(this).apply {
+            text = "导出 WAV 音频"
+            setOnClickListener { exportWav() }
         }, matchWidth())
 
         status = TextView(this).apply {
@@ -95,7 +110,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         root.addView(TextView(this).apply {
-            text = "当前阶段：验证日语音素、音调和符号序列；尚未开始 ONNX 语音合成。"
+            text = "本地日语前端 + ONNX 推理；首次运行需解压 OpenJTalk 字典。"
             textSize = 11f
         }, matchWidth())
 
@@ -120,6 +135,16 @@ class MainActivity : AppCompatActivity() {
                 refreshModels()
             } catch (e: Exception) {
                 status.text = "导入失败：${e.message ?: "未知错误"}"
+            }
+        } else if (requestCode == requestSave && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            val bytes = lastWav ?: run { status.text = "没有可导出的 WAV"; return }
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: error("无法打开导出位置")
+                status.text = "WAV 已导出。采样率：${lastSampleRate} Hz"
+            } catch (e: Exception) {
+                status.text = "导出失败：${e.message}"
             }
         }
     }
@@ -157,80 +182,138 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun inspectSelectedModel() {
+    private fun synthesizeSelectedRole() {
         val role = roleSpinner.selectedItem?.toString() ?: "anan"
         val model = File(filesDir, "models/$role/model.onnx")
-        val config = File(filesDir, "models/$role/config.json")
-        if (!model.isFile) {
-            status.text = "找不到模型文件：models/$role/model.onnx\n请先导入模型 ZIP。"
-            return
-        }
-        status.text = "正在检查 $role 模型……"
-        Thread {
-            val report = try {
-                val env = OrtEnvironment.getEnvironment()
-                env.createSession(model.absolutePath).use { session ->
-                    buildString {
-                        appendLine("角色：$role")
-                        appendLine("模型大小：${model.length() / 1024 / 1024} MB")
-                        appendLine()
-                        appendLine("=== 输入张量 ===")
-                        session.inputInfo.forEach { (name, node) -> appendLine(describeNode(name, node)) }
-                        appendLine()
-                        appendLine("=== 输出张量 ===")
-                        session.outputInfo.forEach { (name, node) -> appendLine(describeNode(name, node)) }
-                        appendLine()
-                        appendLine("配置文件：${if (config.isFile) "存在" else "缺失"}")
-                    }
-                }
-            } catch (e: Exception) {
-                "检查失败：${e.javaClass.simpleName}: ${e.message}"
-            }
-            runOnUiThread { status.text = report }
-        }.start()
-    }
-
-    private fun testJapaneseFrontend() {
-        val role = roleSpinner.selectedItem?.toString() ?: "anan"
         val configFile = File(filesDir, "models/$role/config.json")
-        if (!configFile.isFile) {
-            status.text = "找不到 models/$role/config.json，请先导入模型 ZIP。"
+        val text = japaneseInput.text?.toString().orEmpty().trim()
+        if (!model.isFile || !configFile.isFile) {
+            status.text = "找不到 $role 模型或 config.json，请先导入模型 ZIP。"
             return
         }
-        val text = japaneseInput.text?.toString().orEmpty()
-        status.text = "正在初始化 OpenJTalk 日语前端和字典……首次运行需要一点时间。"
+        if (text.isBlank()) {
+            status.text = "请先输入日语文本。"
+            return
+        }
+        status.text = "正在准备 OpenJTalk 和 ONNX……首次运行会解压日语字典，请稍候。"
         Thread {
-            val report = try {
+            try {
                 val openJtalk = OpenJtalkWrapper()
                 if (!openJtalk.initializeWithDictionary(this)) {
-                    error("OpenJTalk 初始化失败（native 库或字典未就绪）")
+                    error("OpenJTalk 初始化失败：请检查 APK 内的原生库和字典")
                 }
                 val config = JSONObject(configFile.readText())
                 val frontend = JapaneseVitsFrontend(config, openJtalk)
-                val cleaned = frontend.cleanedTextForJapanese(text)
                 val ids = frontend.sequenceForJapanese(text)
-                buildString {
-                    appendLine("OpenJTalk：初始化成功")
-                    appendLine("角色：$role")
-                    appendLine("原文：$text")
-                    appendLine("清理后文本：$cleaned")
-                    appendLine("符号序列长度：${ids.size}")
-                    appendLine("符号 ID：${ids.joinToString(" ")}")
-                    appendLine()
-                    append("这一步只验证文本前端，尚未生成音频。")
+                val sampleRate = config.optJSONObject("data")?.optInt("sampling_rate", 22050) ?: 22050
+                val audio = runVitsOnnx(model, ids)
+                require(audio.isNotEmpty()) { "模型返回了空音频" }
+                val pcm = ShortArray(audio.size) { i ->
+                    (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
                 }
-            } catch (e: Exception) {
-                "日语前端测试失败：${e.javaClass.simpleName}\n${e.message}"
+                val wav = encodeWav(pcm, sampleRate)
+                lastPcm = pcm
+                lastSampleRate = sampleRate
+                lastWav = wav
+                runOnUiThread {
+                    status.text = "合成成功！\n角色：$role\n采样率：$sampleRate Hz\n音频时长：${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒\nWAV 大小：${wav.size / 1024} KB\n现在可以播放或导出。"
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    status.text = "合成失败：${e.javaClass.simpleName}\n${e.message ?: "无详细错误"}"
+                }
             }
-            runOnUiThread { status.text = report }
         }.start()
     }
 
-    private fun describeNode(name: String, node: NodeInfo): String {
-        val info = node.info
-        return if (info is TensorInfo) {
-            "$name | type=${info.type} | shape=${info.shape.contentToString()}"
-        } else "$name | $info"
+    private fun runVitsOnnx(model: File, ids: LongArray): FloatArray {
+        val env = OrtEnvironment.getEnvironment()
+        env.createSession(model.absolutePath).use { session ->
+            val x = OnnxTensor.createTensor(env, LongBuffer.wrap(ids), longArrayOf(1, ids.size.toLong()))
+            val lengths = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(ids.size.toLong())), longArrayOf(1))
+            // The anan export exposes speaker IDs 0..2; the original MoeGoe test uses 0 for anan.
+            val sid = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(0L)), longArrayOf(1))
+            x.use { inputX ->
+                lengths.use { inputLengths ->
+                    sid.use { speaker ->
+                        session.run(mapOf("x" to inputX, "x_lengths" to inputLengths, "sid" to speaker)).use { result ->
+                            val value = result.get("audio").orElseThrow { IllegalStateException("ONNX 输出缺少 audio") }.value
+                            @Suppress("UNCHECKED_CAST")
+                            val tensor = value as? Array<Array<FloatArray>>
+                                ?: error("ONNX audio 输出形状不是 [batch, channel, samples]")
+                            require(tensor.isNotEmpty() && tensor[0].isNotEmpty()) { "ONNX audio 输出为空" }
+                            return tensor[0][0]
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun encodeWav(pcm: ShortArray, sampleRate: Int): ByteArray {
+        val dataSize = pcm.size * 2
+        val buffer = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.put("RIFF".toByteArray(Charsets.US_ASCII))
+        buffer.putInt(36 + dataSize)
+        buffer.put("WAVE".toByteArray(Charsets.US_ASCII))
+        buffer.put("fmt ".toByteArray(Charsets.US_ASCII))
+        buffer.putInt(16)
+        buffer.putShort(1.toShort())
+        buffer.putShort(1.toShort())
+        buffer.putInt(sampleRate)
+        buffer.putInt(sampleRate * 2)
+        buffer.putShort(2.toShort())
+        buffer.putShort(16.toShort())
+        buffer.put("data".toByteArray(Charsets.US_ASCII))
+        buffer.putInt(dataSize)
+        pcm.forEach { buffer.putShort(it) }
+        return buffer.array()
+    }
+
+    private fun playGeneratedAudio() {
+        val pcm = lastPcm
+        if (pcm == null || pcm.isEmpty()) {
+            status.text = "请先成功合成一段语音。"
+            return
+        }
+        Thread {
+            try {
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                    .setAudioFormat(AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(lastSampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build())
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep((pcm.size.toLong() * 1000L / lastSampleRate) + 300L)
+                track.stop()
+                track.release()
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "播放失败：${e.message}" }
+            }
+        }.start()
+    }
+
+    private fun exportWav() {
+        if (lastWav == null) {
+            status.text = "请先成功合成一段语音。"
+            return
+        }
+        val role = roleSpinner.selectedItem?.toString() ?: "anan"
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_TITLE, "${role}_tts.wav")
+        }
+        startActivityForResult(intent, requestSave)
     }
 
     private fun refreshModels() {
@@ -241,7 +324,7 @@ class MainActivity : AppCompatActivity() {
         status.text = if (found.isEmpty()) {
             "模型尚未导入。请导入 MoeSai 模型 ZIP。"
         } else {
-            "已识别 ${found.size}/15 个角色模型：\n${found.joinToString("、")}\n\n先选 anan 测试日语前端。"
+            "已识别 ${found.size}/15 个角色模型：\n${found.joinToString("、")}\n\n选择角色后输入日语即可尝试本地合成。"
         }
     }
 }
