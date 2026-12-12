@@ -42,7 +42,7 @@ jobs:
 
       - name: Extract Android project
         run: |
-          unzip -q MoeSaiVoice_Source.zip -d source
+       unzip -q MoeSaiVoice_Source_Fixed.zip -d source
           test -f source/settings.gradle.kts
           test -f source/app/build.gradle.kts
 
