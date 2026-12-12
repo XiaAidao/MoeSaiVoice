@@ -1,5 +1,9 @@
 package com.example.moesaivoice
 
+import ai.onnxruntime.NodeInfo
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -46,7 +50,7 @@ class MainActivity : AppCompatActivity() {
         roleSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, roles)
         root.addView(roleSpinner, matchWidth())
 
-        val importButton = Button(this).apply {
+        root.addView(Button(this).apply {
             text = "导入模型 ZIP"
             setOnClickListener {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -55,19 +59,24 @@ class MainActivity : AppCompatActivity() {
                 }
                 startActivityForResult(intent, requestZip)
             }
-        }
-        root.addView(importButton, matchWidth())
+        }, matchWidth())
+
+        root.addView(Button(this).apply {
+            text = "检查所选角色 ONNX 结构"
+            setOnClickListener { inspectSelectedModel() }
+        }, matchWidth())
 
         status = TextView(this).apply {
             text = "模型尚未导入。\n请导入 MoeSai_Android_Package.zip。"
             textSize = 14f
             setPadding(0, 18, 0, 18)
         }
-        root.addView(status, matchWidth())
+        val scroll = ScrollView(this).apply { addView(status) }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val note = TextView(this).apply {
-            text = "当前版本：模型包导入与角色识别基础版。\n语音推理、日语文本前端和 MP3 导出将在核对 ONNX 输入结构后接入。"
-            textSize = 13f
+            text = "诊断版本：检查本机模型的输入/输出张量信息，不会上传模型文件。"
+            textSize = 12f
         }
         root.addView(note, matchWidth())
         setContentView(root)
@@ -83,7 +92,9 @@ class MainActivity : AppCompatActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == requestZip && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) { }
             try {
                 importModelZip(uri)
                 refreshModels()
@@ -126,6 +137,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun inspectSelectedModel() {
+        val role = roleSpinner.selectedItem?.toString() ?: "anan"
+        val model = File(filesDir, "models/$role/model.onnx")
+        val config = File(filesDir, "models/$role/config.json")
+        if (!model.isFile) {
+            status.text = "找不到模型文件：models/$role/model.onnx\n请先导入模型 ZIP。"
+            return
+        }
+        status.text = "正在检查 $role 模型……"
+        Thread {
+            val report = try {
+                val env = OrtEnvironment.getEnvironment()
+                val options = OrtSession.SessionOptions()
+                try {
+                    env.createSession(model.absolutePath, options).use { session ->
+                        buildString {
+                            appendLine("角色：$role")
+                            appendLine("模型大小：${model.length() / 1024 / 1024} MB")
+                            appendLine()
+                            appendLine("=== 输入张量 ===")
+                            session.inputInfo.forEach { (name, node) ->
+                                appendLine(describeNode(name, node))
+                            }
+                            appendLine()
+                            appendLine("=== 输出张量 ===")
+                            session.outputInfo.forEach { (name, node) ->
+                                appendLine(describeNode(name, node))
+                            }
+                            appendLine()
+                            appendLine("=== config.json ===")
+                            if (config.isFile) {
+                                append(config.readText().take(7000))
+                            } else {
+                                append("未找到 config.json")
+                            }
+                        }
+                    }
+                } finally {
+                    options.close()
+                }
+            } catch (e: Exception) {
+                "检查失败：${e.javaClass.simpleName}: ${e.message}"
+            }
+            runOnUiThread { status.text = report }
+        }.start()
+    }
+
+    private fun describeNode(name: String, node: NodeInfo): String {
+        val info = node.info
+        return if (info is TensorInfo) {
+            "$name | type=${info.type} | shape=${info.shape.contentToString()}"
+        } else {
+            "$name | $info"
+        }
+    }
+
     private fun refreshModels() {
         val modelsDir = File(filesDir, "models")
         val found = roles.filter { role ->
@@ -135,7 +202,7 @@ class MainActivity : AppCompatActivity() {
         status.text = if (found.isEmpty()) {
             "模型尚未导入。\n请导入 MoeSai_Android_Package.zip。"
         } else {
-            "已识别 ${found.size}/15 个角色模型：\n${found.joinToString("、")}"
+            "已识别 ${found.size}/15 个角色模型：\n${found.joinToString("、")}\n\n选择角色后，点击“检查所选角色 ONNX 结构”。"
         }
     }
 }
