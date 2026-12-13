@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bottomNav: LinearLayout
     private lateinit var status: TextView
     private lateinit var japaneseInput: EditText
+    private var generateButton: Button? = null
     private var selectedRole = "anan"
     private val requestZip = 4102
     private val requestSave = 4103
@@ -120,7 +121,7 @@ class MainActivity : AppCompatActivity() {
         if (showBack) {
             headerActions.addView(actionButton("‹") { (backAction ?: { showUser() })() })
         }
-        if (showShare) headerActions.addView(actionButton("分享") { shareAudio() })
+        if (showShare) headerActions.addView(actionButton("分享") { showAudioActions() })
         page.removeAllViews()
         page.setBackgroundColor(bg)
         bottomNav.visibility = if (showBack || showShare) View.GONE else View.VISIBLE
@@ -344,8 +345,17 @@ class MainActivity : AppCompatActivity() {
             background = rounded(panel, 14)
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(220)))
-        status = makeText("生成的语音只保存在本机，完成后可试听、导出或分享音频文件。", 12f)
+        status = makeText("请输入文本", 12f)
         page.addView(status)
+        japaneseInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val hasText = !s.isNullOrBlank()
+                generateButton?.isEnabled = hasText
+                status.text = if (hasText) "准备就绪，可以生成语音。" else "请输入文本"
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
         addGap(8)
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -358,8 +368,10 @@ class MainActivity : AppCompatActivity() {
         }
         val generate = Button(this).apply {
             text = "生成语音"
+            isEnabled = !japaneseInput.text.isNullOrBlank()
             setOnClickListener { synthesizeSelectedRole() }
         }
+        generateButton = generate
         val play = Button(this).apply {
             text = "试听"
             setOnClickListener { playGeneratedAudio() }
@@ -754,6 +766,26 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { status.text = "播放失败：${e.message}" }
             }
         }.start()
+    }
+
+    private fun showAudioActions() {
+        AlertDialog.Builder(this).setTitle("语音文件")
+            .setItems(arrayOf("分享音频", "导出 WAV")) { _, which ->
+                if (which == 0) shareAudio() else exportWav()
+            }.show()
+    }
+
+    private fun exportWav() {
+        if (lastWav == null) {
+            Toast.makeText(this, "请先生成语音", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_TITLE, "${selectedRole}_tts.wav")
+        }
+        startActivityForResult(intent, requestSave)
     }
 
     private fun shareAudio() {
