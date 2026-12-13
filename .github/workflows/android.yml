@@ -60,74 +60,47 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet gdown pillow
-          gdown "1IEeO05WZMwGfT1fNOccfiWuT-RSS7LES" -O /tmp/majo-resources.zip
+          gdown "11lb5xe_dHrSkQAKQB3TS6M6QfwQvfEx-" -O /tmp/majo-resources.zip
           python - <<'PY'
-          from PIL import Image, ImageStat
+          from PIL import Image
           from pathlib import Path
-          from zipfile import ZipFile, BadZipFile
+          from zipfile import ZipFile
           import io
 
           archive_path = Path('/tmp/majo-resources.zip')
           print("Downloaded archive bytes:", archive_path.stat().st_size)
-          found = []
-          def scan_zip(zf, prefix="", depth=0):
-              for name in zf.namelist():
-                  if name.endswith('/'):
-                      continue
-                  try:
-                      data = zf.read(name)
-                  except Exception:
-                      continue
-                  full = prefix + name
-                  try:
-                      im = Image.open(io.BytesIO(data))
-                      im.load()
-                      w, h = im.size
-                      if w >= 100 and h >= 100:
-                          gray = im.convert('L')
-                          brightness = ImageStat.Stat(gray).mean[0]
-                          found.append((full, data, w, h, brightness))
-                          print(f"IMAGE: {full} | {w}x{h} | {len(data)} bytes")
-                      continue
-                  except Exception:
-                      pass
-                  if depth < 3 and data[:4] == b'PK\x03\x04':
-                      try:
-                          scan_zip(ZipFile(io.BytesIO(data)), full + "!/", depth + 1)
-                      except BadZipFile:
-                          pass
+          with ZipFile(archive_path) as archive:
+              entries = [name for name in archive.namelist() if not name.endswith('/')]
 
-          with ZipFile(archive_path) as z:
-              print("Top-level entries:")
-              for n in z.namelist()[:100]:
-                  print(" ", n)
-              scan_zip(z)
+              def load_image(filename):
+                  matches = [name for name in entries if Path(name).name == filename]
+                  if len(matches) != 1:
+                      raise SystemExit(f"Expected exactly one {filename}; found: {matches}")
+                  data = archive.read(matches[0])
+                  image = Image.open(io.BytesIO(data)).convert('RGBA')
+                  image.load()
+                  print(f"Loaded {filename}: {image.width}x{image.height}, {len(data)} bytes")
+                  return image
 
-          square = [x for x in found if 0.90 <= x[2] / x[3] <= 1.10]
-          banners = [x for x in found if 1.80 <= x[2] / x[3] <= 2.20 and x[2] >= 1000]
-          if not square or len(banners) < 2:
-              raise SystemExit(f"Could not identify icon/banner images. square={len(square)}, banners={len(banners)}; see archive listing above.")
+              icon = load_image('MajoStimme_Icon.png')
+              dark = load_image('Disclaimer_Dark.png')
+              light = load_image('Disclaimer_Light.png')
 
-          icon = max(square, key=lambda x: x[2] * x[3])
-          banners.sort(key=lambda x: x[4])
-          dark, light = banners[0], banners[-1]
           root = Path('app/src/main/res/drawable-nodpi')
           root.mkdir(parents=True, exist_ok=True)
-          Image.open(io.BytesIO(icon[1])).convert('RGBA').save(root/'majo_icon.png', optimize=True)
-          Image.open(io.BytesIO(dark[1])).convert('RGBA').save(root/'disclaimer_dark.png', optimize=True)
-          Image.open(io.BytesIO(light[1])).convert('RGBA').save(root/'disclaimer_light.png', optimize=True)
+          icon.save(root/'majo_icon.png', optimize=True)
+          dark.save(root/'disclaimer_dark.png', optimize=True)
+          light.save(root/'disclaimer_light.png', optimize=True)
 
           for density, size in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:
               out = Path(f'app/src/main/res/mipmap-{density}')
               out.mkdir(parents=True, exist_ok=True)
-              im = Image.open(root/'majo_icon.png').convert('RGBA')
+              im = icon.copy()
               im.thumbnail((size, size), Image.Resampling.LANCZOS)
               canvas = Image.new('RGBA', (size, size), (0,0,0,0))
               canvas.alpha_composite(im, ((size-im.width)//2, (size-im.height)//2))
               canvas.save(out/'ic_launcher.png', optimize=True)
-          print("Selected icon:", icon[0])
-          print("Selected dark banner:", dark[0])
-          print("Selected light banner:", light[0])
+          print("MajoStimme icon and both disclaimer images restored successfully.")
           PY
 
       - name: Build APK
