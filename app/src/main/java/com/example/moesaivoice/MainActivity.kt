@@ -3,20 +3,24 @@ package com.example.moesaivoice
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import com.nekospeak.tts.engine.OpenJtalkWrapper
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -25,126 +29,579 @@ import java.util.zip.ZipInputStream
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
+    private data class Role(val key: String, val label: String)
     private val roles = listOf(
-        "anan", "arisa", "ema", "gokucho", "hanna",
-        "hiro", "koko", "mago", "meruru", "miria",
-        "nanoka", "noa", "reia", "sheri", "yuki"
+        Role("anan", "安安"), Role("arisa", "亚里沙"), Role("ema", "艾玛"),
+        Role("gokucho", "典狱长"), Role("hanna", "汉娜"), Role("hiro", "希罗"),
+        Role("koko", "可可"), Role("mago", "玛格"), Role("meruru", "梅露露"),
+        Role("miria", "米莉亚"), Role("nanoka", "奈叶香"), Role("noa", "诺亚"),
+        Role("reia", "蕾雅"), Role("sheri", "雪莉"), Role("yuki", "雪")
     )
-    private lateinit var roleSpinner: Spinner
+    private val prefs by lazy { getSharedPreferences("majo_stimme", Context.MODE_PRIVATE) }
+    private lateinit var page: LinearLayout
+    private lateinit var headerTitle: TextView
+    private lateinit var headerActions: LinearLayout
+    private lateinit var bottomNav: LinearLayout
     private lateinit var status: TextView
     private lateinit var japaneseInput: EditText
+    private var selectedRole = "anan"
     private val requestZip = 4102
     private val requestSave = 4103
     @Volatile private var lastWav: ByteArray? = null
     @Volatile private var lastPcm: ShortArray? = null
     @Volatile private var lastSampleRate = 22050
 
+    private val dark: Boolean get() = prefs.getString("theme", "system") == "dark" ||
+        (prefs.getString("theme", "system") == "system" &&
+            (resources.configuration.uiMode and 0x30) == 0x20)
+    private val bg: Int get() = if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+    private val panel: Int get() = if (dark) 0xFF17151B.toInt() else 0xFFF4F1F6.toInt()
+    private val fg: Int get() = if (dark) 0xFFF5F1F8.toInt() else 0xFF211D25.toInt()
+    private val muted: Int get() = if (dark) 0xFFB8AFBE.toInt() else 0xFF716A76.toInt()
+    private val accent: Int get() = if (dark) 0xFFE5A8C8.toInt() else 0xFF8D426B.toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 32, 28, 24)
-            layoutParams = ViewGroup.LayoutParams(-1, -1)
-        }
-        root.addView(TextView(this).apply {
-            text = "MajoStimme"
-            textSize = 27f
-            gravity = Gravity.CENTER
-        }, matchWidth())
-        root.addView(TextView(this).apply {
-            text = "The Voice of the Witch"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(0, 10, 0, 16)
-        }, matchWidth())
-
-        root.addView(TextView(this).apply { text = "选择角色"; textSize = 16f }, matchWidth())
-        roleSpinner = Spinner(this)
-        roleSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, roles)
-        root.addView(roleSpinner, matchWidth())
-
-        root.addView(Button(this).apply {
-            text = "导入模型 ZIP"
-            setOnClickListener {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
-                }
-                startActivityForResult(intent, requestZip)
-            }
-        }, matchWidth())
-
-        root.addView(TextView(this).apply {
-            text = "日语文本"
-            textSize = 14f
-            setPadding(0, 14, 0, 4)
-        }, matchWidth())
-        japaneseInput = EditText(this).apply {
-            setText("シェリーちゃんをいじめないで！")
-            minLines = 2
-            maxLines = 4
-            gravity = Gravity.TOP
-        }
-        root.addView(japaneseInput, matchWidth())
-
-        root.addView(Button(this).apply {
-            text = "合成语音（本地 ONNX）"
-            setOnClickListener { synthesizeSelectedRole() }
-        }, matchWidth())
-        root.addView(Button(this).apply {
-            text = "播放生成的语音"
-            setOnClickListener { playGeneratedAudio() }
-        }, matchWidth())
-        root.addView(Button(this).apply {
-            text = "导出 WAV 音频"
-            setOnClickListener { exportWav() }
-        }, matchWidth())
-
-        status = TextView(this).apply {
-            text = "模型尚未导入。请导入模型 ZIP。"
-            textSize = 13f
-            setPadding(0, 14, 0, 14)
-        }
-        val scroll = ScrollView(this).apply { addView(status) }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        root.addView(TextView(this).apply {
-            text = "本地日语前端 + ONNX 推理；首次运行需解压 OpenJTalk 字典。"
-            textSize = 11f
-        }, matchWidth())
-
-        setContentView(root)
-        refreshModels()
+        selectedRole = prefs.getString("default_role", "anan") ?: "anan"
+        buildShell()
+        if (prefs.getInt("startup_disclaimer_version", 0) < 3) showStartupDisclaimer()
+        else checkModelIntegrity()
     }
 
-    private fun matchWidth() = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-    )
+    private fun buildShell() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+            layoutParams = ViewGroup.LayoutParams(-1, -1)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(14), dp(16), dp(12))
+        }
+        headerTitle = TextView(this).apply {
+            text = "首页"
+            textSize = 23f
+            setTextColor(fg)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        headerActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(headerTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(headerActions)
+        root.addView(header, LinearLayout.LayoutParams(-1, -2))
+
+        page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(12))
+        }
+        root.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(page)
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        bottomNav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setBackgroundColor(panel)
+        }
+        root.addView(bottomNav, LinearLayout.LayoutParams(-1, -2))
+        setContentView(root)
+        showHome()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
+    private fun resetPage(title: String, showShare: Boolean = false, showBack: Boolean = false) {
+        headerTitle.text = title
+        headerActions.removeAllViews()
+        if (showBack) {
+            headerActions.addView(actionButton("‹") { showUser() })
+        }
+        if (showShare) headerActions.addView(actionButton("分享") { shareAudio() })
+        page.removeAllViews()
+        page.setBackgroundColor(bg)
+        bottomNav.visibility = if (showBack || showShare) View.GONE else View.VISIBLE
+    }
+
+    private fun actionButton(label: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 19f
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(8), dp(6))
+            setOnClickListener { action() }
+        }
+
+    private fun makeText(value: String, size: Float = 15f, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(fg)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(5), 0, dp(5))
+        }
+
+    private fun addText(value: String, size: Float = 15f, bold: Boolean = false) {
+        page.addView(makeText(value, size, bold), LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun addGap(height: Int = 10) {
+        page.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(15), dp(12), dp(15), dp(12))
+        background = rounded(panel, 16)
+    }
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
+
+    private fun addButton(label: String, action: () -> Unit, enabled: Boolean = true) {
+        val button = Button(this).apply {
+            text = label
+            isEnabled = enabled
+            setOnClickListener { action() }
+        }
+        page.addView(button, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(5)
+            bottomMargin = dp(5)
+        })
+    }
+
+    private fun buildBottomNav(active: String) {
+        bottomNav.removeAllViews()
+        listOf("首页", "角色", "广场", "用户").forEach { label ->
+            val item = TextView(this).apply {
+                text = label
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(if (label == active) accent else muted)
+                setPadding(dp(5), dp(8), dp(5), dp(8))
+                setOnClickListener {
+                    when (label) {
+                        "首页" -> showHome()
+                        "角色" -> showRoles()
+                        "广场" -> showSquare()
+                        "用户" -> showUser()
+                    }
+                }
+            }
+            bottomNav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        bottomNav.visibility = View.VISIBLE
+    }
+
+    private fun showHome() {
+        resetPage("首页")
+        buildBottomNav("首页")
+        addGap(20)
+        addText("MajoStimme", 27f, true)
+        addText("The Voice of the Witch", 14f)
+        addGap(12)
+        val box = card()
+        box.addView(makeText("本地角色语音合成", 18f, true))
+        box.addView(makeText("选择角色、输入日语文本，即可在设备本地生成语音。", 14f))
+        page.addView(box, LinearLayout.LayoutParams(-1, -2))
+        addGap(16)
+        addButton("进入角色列表") { showRoles() }
+        addText("当前版本：1.1.0（开发中）", 12f)
+    }
+
+    private fun installedRoles(): List<Role> = roles.filter {
+        File(filesDir, "models/${it.key}/model.onnx").isFile &&
+            File(filesDir, "models/${it.key}/config.json").isFile
+    }
+
+    private fun showRoles() {
+        resetPage("角色")
+        buildBottomNav("角色")
+        addButton("＋ 导入其他 ZIP") { chooseZip() }
+        addGap(8)
+        val installed = installedRoles()
+        if (installed.isEmpty()) {
+            val empty = card()
+            empty.addView(makeText("还没有安装角色模型", 17f, true))
+            empty.addView(makeText("导入模型 ZIP 后，这里会显示已识别的角色。", 13f))
+            page.addView(empty, LinearLayout.LayoutParams(-1, -2))
+        }
+        installed.forEach { role ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(7), dp(6), dp(7))
+                background = rounded(panel, 14)
+            }
+            val name = TextView(this).apply {
+                text = role.label
+                textSize = 17f
+                setTextColor(fg)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+            val use = Button(this).apply {
+                text = "使用该模型"
+                setOnClickListener { openVoicePage(role) }
+            }
+            row.addView(use)
+            val menu = TextView(this).apply {
+                text = "⋮"
+                textSize = 24f
+                gravity = Gravity.CENTER
+                setTextColor(fg)
+                setPadding(dp(12), dp(4), dp(8), dp(4))
+                setOnClickListener { showRoleMenu(role) }
+            }
+            row.addView(menu)
+            page.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(8)
+            })
+        }
+    }
+
+    private fun showRoleMenu(role: Role) {
+        AlertDialog.Builder(this)
+            .setTitle(role.label)
+            .setItems(arrayOf("使用该模型", "删除模型")) { _, which ->
+                if (which == 0) openVoicePage(role) else confirmDelete(role)
+            }.show()
+    }
+
+    private fun confirmDelete(role: Role) {
+        val check = CheckBox(this).apply { text = "删除本地文件"; setTextColor(fg) }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(makeText("将从角色列表中移除「${role.label}」。", 14f))
+            addView(check)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("删除模型")
+            .setView(container)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认") { _, _ ->
+                val favorites = prefs.getStringSet("favorites", emptySet())?.toMutableSet() ?: mutableSetOf()
+                favorites.remove(role.key)
+                prefs.edit().putStringSet("favorites", favorites).apply()
+                if (prefs.getString("default_role", "") == role.key) {
+                    prefs.edit().remove("default_role").apply()
+                }
+                if (check.isChecked) File(filesDir, "models/${role.key}").deleteRecursively()
+                showRoles()
+            }.show()
+    }
+
+    private fun openVoicePage(role: Role) {
+        selectedRole = role.key
+        val history = prefs.getStringSet("history", emptySet())?.toMutableSet() ?: mutableSetOf()
+        history.remove(role.key)
+        history.add(role.key)
+        prefs.edit().putStringSet("history", history).apply()
+        resetPage(role.label, showShare = true, showBack = false)
+        val info = card()
+        info.addView(makeText(role.label, 21f, true))
+        info.addView(makeText("本地角色模型 · 日语语音合成", 13f))
+        page.addView(info, LinearLayout.LayoutParams(-1, -2))
+        addGap(10)
+        addText("输入要合成的日语文本", 14f, true)
+        japaneseInput = EditText(this).apply {
+            setText("")
+            hint = "请输入日语文本"
+            minLines = 8
+            maxLines = 14
+            gravity = Gravity.TOP
+            textSize = 17f
+            setTextColor(fg)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(panel, 14)
+        }
+        page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(220)))
+        status = makeText("生成的语音只保存在本机，完成后可试听、导出或分享音频文件。", 12f)
+        page.addView(status)
+        addGap(8)
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        val menu = Button(this).apply {
+            text = "⋮"
+            setOnClickListener { showVoiceParameters() }
+        }
+        val generate = Button(this).apply {
+            text = "生成语音"
+            setOnClickListener { synthesizeSelectedRole() }
+        }
+        val play = Button(this).apply {
+            text = "试听"
+            setOnClickListener { playGeneratedAudio() }
+        }
+        toolbar.addView(menu, LinearLayout.LayoutParams(dp(58), -2))
+        toolbar.addView(generate, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            leftMargin = dp(8); rightMargin = dp(8)
+        })
+        toolbar.addView(play, LinearLayout.LayoutParams(dp(78), -2))
+        page.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun showVoiceParameters() {
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        info.addView(makeText("测试短句", 14f, true))
+        info.addView(makeText("シェリーちゃんをいじめないで", 16f))
+        info.addView(makeText("当前模型推理接口尚未确认暴露速度、音高等控制输入，因此这里暂不提供无效的调节滑块，避免显示已调节但实际声音不变。", 13f))
+        AlertDialog.Builder(this).setTitle("语音参数").setView(info)
+            .setPositiveButton("知道了", null).show()
+    }
+
+    private fun showSquare() {
+        resetPage("广场")
+        buildBottomNav("广场")
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(-1, -1)
+        }
+        wrap.addView(makeText("开发中", 20f, true))
+        page.addView(wrap, LinearLayout.LayoutParams(-1, dp(360)))
+    }
+
+    private fun showUser() {
+        resetPage("用户")
+        buildBottomNav("用户")
+        listOf(
+            "使用记录" to { showHistory() },
+            "我的收藏" to { showFavorites() },
+            "设置" to { showSettings() },
+            "反馈与建议" to { showFeedback() },
+            "关于 MajoStimme" to { showAbout() },
+            "免责声明" to { showDisclaimerPage() }
+        ).forEach { (label, action) ->
+            val item = TextView(this).apply {
+                text = "$label    ›"
+                textSize = 16f
+                setTextColor(fg)
+                setPadding(dp(14), dp(16), dp(14), dp(16))
+                background = rounded(panel, 12)
+                setOnClickListener { action() }
+            }
+            page.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(9)
+            })
+        }
+    }
+
+    private fun subPage(title: String) {
+        resetPage(title, showBack = true)
+    }
+
+    private fun showHistory() {
+        subPage("使用记录")
+        val keys = prefs.getStringSet("history", emptySet())?.toList()?.asReversed() ?: emptyList()
+        if (keys.isEmpty()) addText("暂无使用记录。", 14f)
+        keys.forEach { key ->
+            val role = roles.firstOrNull { it.key == key } ?: return@forEach
+            addButton(role.label) { openVoicePage(role) }
+        }
+    }
+
+    private fun showFavorites() {
+        subPage("我的收藏")
+        val keys = prefs.getStringSet("favorites", emptySet()) ?: emptySet()
+        val installed = installedRoles()
+        val favorites = installed.filter { it.key in keys }
+        if (favorites.isEmpty()) addText("暂无收藏角色。可在角色页的模型菜单中管理收藏。", 14f)
+        favorites.forEach { role ->
+            addText(role.label, 16f, true)
+            addButton("使用该模型") { openVoicePage(role) }
+            addButton(if (prefs.getString("default_role", "") == role.key) "当前默认模型" else "设为默认模型") {
+                prefs.edit().putString("default_role", role.key).apply()
+                showFavorites()
+            }
+        }
+    }
+
+    private fun showSettings() {
+        subPage("设置")
+        listOf(
+            "语音合成" to { showVoiceSettings() },
+            "主题外观" to { showThemeSettings() },
+            "应用语言" to { showLanguageSettings() },
+            "模型管理" to { showModelSettings() },
+            "存储管理" to { showStorageSettings() }
+        ).forEach { (label, action) ->
+            addButton(label) { action() }
+        }
+    }
+
+    private fun showVoiceSettings() {
+        subPage("语音合成")
+        addText("高质量合成模式", 16f, true)
+        addText("当前模型使用本地 ONNX 推理。高质量模式是否可切换，需要先确认模型导出参数和设备兼容性。", 13f)
+        addText("输出格式：WAV", 14f)
+        addText("播放音量由系统媒体音量控制。", 13f)
+    }
+
+    private fun showThemeSettings() {
+        subPage("主题外观")
+        addText("选择应用主题", 15f, true)
+        listOf("system" to "跟随系统主题", "dark" to "深色模式", "light" to "浅色模式").forEach { (key, label) ->
+            addButton(if (prefs.getString("theme", "system") == key) "✓ $label" else label) {
+                prefs.edit().putString("theme", key).apply()
+                recreate()
+            }
+        }
+        addText("背景图片导入入口将在主题图片资源接入时完善。", 12f)
+    }
+
+    private fun showLanguageSettings() {
+        subPage("应用语言")
+        addText("当前界面语言：简体中文", 14f)
+        addText("其他语言选项将在后续版本接入。", 12f)
+    }
+
+    private fun showModelSettings() {
+        subPage("模型管理")
+        addButton("检查模型完整性") { checkModelIntegrity(true) }
+        addButton("重新扫描已安装模型") { showRoles() }
+        addText("模型目录：应用私有存储 / models/角色ID/", 12f)
+    }
+
+    private fun showStorageSettings() {
+        subPage("存储管理")
+        val modelRoot = File(filesDir, "models")
+        val size = modelRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        addText("模型文件占用：${size / (1024 * 1024)} MB", 15f, true)
+        addText("模型文件保存在应用私有目录，卸载应用会清除这些文件。", 13f)
+    }
+
+    private fun showFeedback() {
+        subPage("反馈与建议")
+        addText("反馈邮箱或在线反馈入口尚未配置。", 14f)
+        addText("你可以先记录问题现象、设备型号和复现步骤，后续接入正式反馈渠道。", 13f)
+    }
+
+    private fun showAbout() {
+        subPage("关于 MajoStimme")
+        addText("MajoStimme", 24f, true)
+        addText("The Voice of the Witch", 14f)
+        addText("版本：1.1.0（开发中）", 14f)
+        addText("Android 本地角色语音合成工具。", 13f)
+    }
+
+    private fun showDisclaimerPage() {
+        subPage("免责声明")
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (dark) intArrayOf(0xFF30202D.toInt(), 0xFF09090C.toInt())
+                else intArrayOf(0xFFF4DDE8.toInt(), 0xFFFFFFFF.toInt())
+            ).apply { cornerRadius = dp(16).toFloat() }
+        }
+        banner.addView(makeText("MajoStimme", 21f, true))
+        banner.addView(makeText("The Voice of the Witch", 12f))
+        page.addView(banner, LinearLayout.LayoutParams(-1, dp(160)))
+        addGap(12)
+        addText("关于本工具", 17f, true)
+        addText("1. 本工具为独立第三方工具，与游戏开发者、发行商及相关权利方没有官方关联。", 14f)
+        addText("2. 原创角色、名称及相关素材归各自权利人所有；模型和第三方组件受其各自许可约束。", 14f)
+        addText("3. 用户应自行确保使用行为合法、适当，不得用于侵权、欺诈或冒充他人等用途。", 14f)
+        addText("4. 未经授权，本工具不代表任何官方或商业合作关系。", 14f)
+    }
+
+    private fun showStartupDisclaimer() {
+        val check = CheckBox(this).apply {
+            text = "此后不再提示"
+            setTextColor(fg)
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(makeText("本工具为独立第三方工具，与游戏开发者、发行商及相关权利方没有官方关联。", 14f))
+            addView(makeText("角色、名称及相关素材归各自权利人所有；模型和第三方组件受其各自许可约束。", 14f))
+            addView(makeText("请确保使用行为合法、适当，不得用于侵权、欺诈或冒充他人等用途。", 14f))
+            addView(check)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("使用须知")
+            .setView(body)
+            .setCancelable(false)
+            .setPositiveButton("我已阅读并同意") { _, _ ->
+                if (check.isChecked) prefs.edit().putInt("startup_disclaimer_version", 3).apply()
+                checkModelIntegrity()
+            }
+            .show()
+    }
+
+    private fun checkModelIntegrity(showHealthy: Boolean = false) {
+        val installed = roles.filter { role ->
+            File(filesDir, "models/${role.key}/model.onnx").exists() ||
+                File(filesDir, "models/${role.key}/config.json").exists()
+        }
+        val broken = installed.filter { role ->
+            val dir = File(filesDir, "models/${role.key}")
+            val model = File(dir, "model.onnx")
+            val config = File(dir, "config.json")
+            !model.isFile || model.length() <= 0L || !config.isFile || config.length() <= 0L ||
+                runCatching { JSONObject(config.readText()).has("symbols") }.getOrDefault(false).not()
+        }
+        if (broken.isNotEmpty()) {
+            AlertDialog.Builder(this).setTitle("模型完整性检查")
+                .setMessage("发现以下模型文件缺失或配置异常：${broken.joinToString("、") { it.label }}\n请重新导入对应模型包。")
+                .setPositiveButton("知道了", null).show()
+        } else if (showHealthy) {
+            AlertDialog.Builder(this).setTitle("检查完成")
+                .setMessage("已检查 ${installed.size} 个模型，未发现文件缺失或配置异常。")
+                .setPositiveButton("确定", null).show()
+        }
+    }
+
+    private fun chooseZip() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+        }
+        startActivityForResult(intent, requestZip)
+    }
 
     @Deprecated("Deprecated in Android")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == requestZip && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) { }
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            catch (_: Exception) {}
             try {
                 importModelZip(uri)
-                refreshModels()
+                Toast.makeText(this, "模型 ZIP 导入完成", Toast.LENGTH_LONG).show()
+                showRoles()
             } catch (e: Exception) {
-                status.text = "导入失败：${e.message ?: "未知错误"}"
+                AlertDialog.Builder(this).setTitle("导入失败")
+                    .setMessage(e.message ?: "无法读取模型 ZIP")
+                    .setPositiveButton("确定", null).show()
             }
         } else if (requestCode == requestSave && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
-            val bytes = lastWav ?: run { status.text = "没有可导出的 WAV"; return }
+            val bytes = lastWav ?: return
             try {
-                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    ?: error("无法打开导出位置")
-                status.text = "WAV 已导出。采样率：${lastSampleRate} Hz"
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入目标文件")
+                Toast.makeText(this, "WAV 已导出", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                status.text = "导出失败：${e.message}"
+                Toast.makeText(this, "导出失败：${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -157,18 +614,14 @@ class MainActivity : AppCompatActivity() {
                 var entry = zip.nextEntry
                 while (entry != null) {
                     val name = entry.name.replace("\\\\", "/")
-                    if (name.startsWith("/") || name.split("/").any { it == ".." }) {
-                        error("ZIP 中包含不安全路径")
-                    }
+                    require(!name.startsWith("/") && name.split("/").none { it == ".." }) { "ZIP 中包含不安全路径" }
                     val marker = "models/"
                     val idx = name.indexOf(marker)
                     if (idx >= 0) {
                         val relative = name.substring(idx + marker.length)
                         if (relative.isNotBlank()) {
                             val out = File(modelsDir, relative)
-                            if (!out.canonicalPath.startsWith(modelsDir.canonicalPath + File.separator)) {
-                                error("ZIP 路径越界")
-                            }
+                            require(out.canonicalPath.startsWith(modelsDir.canonicalPath + File.separator)) { "ZIP 路径越界" }
                             if (entry.isDirectory) out.mkdirs() else {
                                 out.parentFile?.mkdirs()
                                 out.outputStream().use { output -> zip.copyTo(output) }
@@ -183,45 +636,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun synthesizeSelectedRole() {
-        val role = roleSpinner.selectedItem?.toString() ?: "anan"
+        val role = selectedRole
         val model = File(filesDir, "models/$role/model.onnx")
         val configFile = File(filesDir, "models/$role/config.json")
         val text = japaneseInput.text?.toString().orEmpty().trim()
         if (!model.isFile || !configFile.isFile) {
-            status.text = "找不到 $role 模型或 config.json，请先导入模型 ZIP。"
+            status.text = "找不到模型或 config.json，请先导入模型 ZIP。"
             return
         }
         if (text.isBlank()) {
-            status.text = "请先输入日语文本。"
+            status.text = "请输入文本"
             return
         }
-        status.text = "正在准备 OpenJTalk 和 ONNX……首次运行会解压日语字典，请稍候。"
+        status.text = "正在准备 OpenJTalk 和 ONNX……首次运行请稍候。"
         Thread {
             try {
                 val openJtalk = OpenJtalkWrapper()
-                if (!openJtalk.initializeWithDictionary(this)) {
-                    error("OpenJTalk 初始化失败：请检查 APK 内的原生库和字典")
-                }
+                if (!openJtalk.initializeWithDictionary(this)) error("OpenJTalk 初始化失败")
                 val config = JSONObject(configFile.readText())
                 val frontend = JapaneseVitsFrontend(config, openJtalk)
                 val ids = frontend.sequenceForJapanese(text)
                 val sampleRate = config.optJSONObject("data")?.optInt("sampling_rate", 22050) ?: 22050
                 val audio = runVitsOnnx(model, ids)
                 require(audio.isNotEmpty()) { "模型返回了空音频" }
-                val pcm = ShortArray(audio.size) { i ->
-                    (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
-                }
+                val pcm = ShortArray(audio.size) { i -> (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort() }
                 val wav = encodeWav(pcm, sampleRate)
                 lastPcm = pcm
                 lastSampleRate = sampleRate
                 lastWav = wav
                 runOnUiThread {
-                    status.text = "合成成功！\n角色：$role\n采样率：$sampleRate Hz\n音频时长：${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒\nWAV 大小：${wav.size / 1024} KB\n现在可以播放或导出。"
+                    status.text = "合成成功 · ${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒"
                 }
             } catch (e: Throwable) {
-                runOnUiThread {
-                    status.text = "合成失败：${e.javaClass.simpleName}\n${e.message ?: "无详细错误"}"
-                }
+                runOnUiThread { status.text = "合成失败：${e.javaClass.simpleName}\n${e.message ?: "无详细错误"}" }
             }
         }.start()
     }
@@ -231,7 +678,6 @@ class MainActivity : AppCompatActivity() {
         env.createSession(model.absolutePath).use { session ->
             val x = OnnxTensor.createTensor(env, LongBuffer.wrap(ids), longArrayOf(1, ids.size.toLong()))
             val lengths = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(ids.size.toLong())), longArrayOf(1))
-            // The anan export exposes speaker IDs 0..2; the original MoeGoe test uses 0 for anan.
             val sid = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(0L)), longArrayOf(1))
             x.use { inputX ->
                 lengths.use { inputLengths ->
@@ -239,8 +685,7 @@ class MainActivity : AppCompatActivity() {
                         session.run(mapOf("x" to inputX, "x_lengths" to inputLengths, "sid" to speaker)).use { result ->
                             val value = result.get("audio").orElseThrow { IllegalStateException("ONNX 输出缺少 audio") }.value
                             @Suppress("UNCHECKED_CAST")
-                            val tensor = value as? Array<Array<FloatArray>>
-                                ?: error("ONNX audio 输出形状不是 [batch, channel, samples]")
+                            val tensor = value as? Array<Array<FloatArray>> ?: error("ONNX audio 输出形状不匹配")
                             require(tensor.isNotEmpty() && tensor[0].isNotEmpty()) { "ONNX audio 输出为空" }
                             return tensor[0][0]
                         }
@@ -253,19 +698,11 @@ class MainActivity : AppCompatActivity() {
     private fun encodeWav(pcm: ShortArray, sampleRate: Int): ByteArray {
         val dataSize = pcm.size * 2
         val buffer = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
-        buffer.put("RIFF".toByteArray(Charsets.US_ASCII))
-        buffer.putInt(36 + dataSize)
-        buffer.put("WAVE".toByteArray(Charsets.US_ASCII))
-        buffer.put("fmt ".toByteArray(Charsets.US_ASCII))
-        buffer.putInt(16)
-        buffer.putShort(1.toShort())
-        buffer.putShort(1.toShort())
-        buffer.putInt(sampleRate)
-        buffer.putInt(sampleRate * 2)
-        buffer.putShort(2.toShort())
-        buffer.putShort(16.toShort())
-        buffer.put("data".toByteArray(Charsets.US_ASCII))
-        buffer.putInt(dataSize)
+        buffer.put("RIFF".toByteArray(Charsets.US_ASCII)); buffer.putInt(36 + dataSize)
+        buffer.put("WAVE".toByteArray(Charsets.US_ASCII)); buffer.put("fmt ".toByteArray(Charsets.US_ASCII))
+        buffer.putInt(16); buffer.putShort(1); buffer.putShort(1); buffer.putInt(sampleRate)
+        buffer.putInt(sampleRate * 2); buffer.putShort(2); buffer.putShort(16)
+        buffer.put("data".toByteArray(Charsets.US_ASCII)); buffer.putInt(dataSize)
         pcm.forEach { buffer.putShort(it) }
         return buffer.array()
     }
@@ -273,58 +710,44 @@ class MainActivity : AppCompatActivity() {
     private fun playGeneratedAudio() {
         val pcm = lastPcm
         if (pcm == null || pcm.isEmpty()) {
-            status.text = "请先成功合成一段语音。"
+            status.text = "请先生成语音。"
             return
         }
         Thread {
             try {
                 val track = AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
-                    .setAudioFormat(AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(lastSampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build())
-                    .setBufferSizeInBytes(pcm.size * 2)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-                track.write(pcm, 0, pcm.size)
-                track.play()
-                Thread.sleep((pcm.size.toLong() * 1000L / lastSampleRate) + 300L)
-                track.stop()
-                track.release()
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(lastSampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
+                track.write(pcm, 0, pcm.size); track.play()
+                Thread.sleep(pcm.size.toLong() * 1000L / lastSampleRate + 300L)
+                track.stop(); track.release()
             } catch (e: Exception) {
                 runOnUiThread { status.text = "播放失败：${e.message}" }
             }
         }.start()
     }
 
-    private fun exportWav() {
-        if (lastWav == null) {
-            status.text = "请先成功合成一段语音。"
+    private fun shareAudio() {
+        val bytes = lastWav
+        if (bytes == null) {
+            Toast.makeText(this, "请先生成语音", Toast.LENGTH_SHORT).show()
             return
         }
-        val role = roleSpinner.selectedItem?.toString() ?: "anan"
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/wav"
-            putExtra(Intent.EXTRA_TITLE, "${role}_tts.wav")
-        }
-        startActivityForResult(intent, requestSave)
-    }
-
-    private fun refreshModels() {
-        val modelsDir = File(filesDir, "models")
-        val found = roles.filter { role ->
-            File(modelsDir, "$role/model.onnx").isFile && File(modelsDir, "$role/config.json").isFile
-        }
-        status.text = if (found.isEmpty()) {
-            "模型尚未导入。请导入 MoeSai 模型 ZIP。"
-        } else {
-            "已识别 ${found.size}/15 个角色模型：\n${found.joinToString("、")}\n\n选择角色后输入日语即可尝试本地合成。"
+        try {
+            val file = File(cacheDir, "${selectedRole}_tts.wav")
+            file.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/wav"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "分享语音文件"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "分享失败：${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 }
