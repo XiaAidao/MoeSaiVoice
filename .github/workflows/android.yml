@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet gdown pillow
-          gdown --fuzzy "https://drive.google.com/file/d/1IEeO05WZMwGfT1fNOccfiWuT-RSS7LES/view" -O /tmp/majo-resources.zip
+          gdown "1IEeO05WZMwGfT1fNOccfiWuT-RSS7LES" -O /tmp/majo-resources.zip
           mkdir -p /tmp/majo-assets app/src/main/res/drawable-nodpi
           unzip -q /tmp/majo-resources.zip 'Resources/*' -d /tmp/majo-assets
           python - <<'PY'
