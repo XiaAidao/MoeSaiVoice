@@ -224,7 +224,7 @@ class MainActivity : AppCompatActivity() {
         }
         val saved = prefs.getStringSet("installed_roles", null)
         if (saved == null) {
-            prefs.edit().putStringSet("installed_roles", detected.map { it.key }.toSet()).apply()
+            prefs.edit().putStringSet("installed_roles", detected.map { it.key }.toMutableSet()).apply()
             return detected
         }
         return detected.filter { it.key in saved }
@@ -592,12 +592,19 @@ class MainActivity : AppCompatActivity() {
         }
         if (broken.isNotEmpty()) {
             AlertDialog.Builder(this).setTitle("模型完整性检查")
-                .setMessage("发现以下模型文件缺失或配置异常：${broken.joinToString("、") { it.label }}\n请重新导入对应模型包。")
+                .setMessage("发现以下模型文件缺失或配置异常：${broken.joinToString("、") { it.label }}\\n请重新导入对应模型包。")
                 .setPositiveButton("知道了", null).show()
         } else if (showHealthy) {
             AlertDialog.Builder(this).setTitle("检查完成")
                 .setMessage("已检查 ${installed.size} 个模型，未发现文件缺失或配置异常。")
                 .setPositiveButton("确定", null).show()
+        }
+        val defaultKey = prefs.getString("default_role", null)
+        if (defaultKey != null && installedRoles().none { it.key == defaultKey }) {
+            AlertDialog.Builder(this).setTitle("默认模型不可用")
+                .setMessage("之前设置的默认角色已不存在，请到「我的收藏」重新选择默认模型。")
+                .setPositiveButton("前往收藏") { _, _ -> showFavorites() }
+                .setNegativeButton("稍后", null).show()
         }
     }
 
