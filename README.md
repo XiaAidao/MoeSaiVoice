@@ -1,18 +1,26 @@
-# MoeSai Voice Android starter
+# MajoStimme
 
-这是可由 GitHub Actions 构建的 Android 基础工程，包名为 `com.example.moesaivoice`。
+**The Voice of the Witch** — Android 本地角色语音合成应用。
 
-## 当前已实现
-- 15 个角色选择列表
-- 从手机文件选择器导入 `MoeSai_Android_Package.zip`
-- 从 ZIP 中提取 `models/<role>/model.onnx` 和 `config.json`
-- 本地检查 15 个角色模型文件是否齐全
-- 已加入 ONNX Runtime Android 依赖
+当前开发目标：MajoStimme 1.1.0。现有 v1.0.0-beta 发布版本保持不变；1.1.0 在独立开发分支中迭代。
 
-## 尚未实现（不能把当前版本当作完整配音软件）
-- VITS 日语文本前端 / OpenJTalk 音素与声调处理
-- 动态 ONNX 输入张量的实际推理
-- WAV/MP3 音频合成与导出
-- 中文到日语翻译
+## 当前基础能力
+- 15 个角色模型目录识别
+- 从手机文件选择器导入 ZIP 模型包
+- 本地 ONNX Runtime 推理
+- 日语文本前端（OpenJTalk）
+- 语音播放与 WAV 导出
 
-需要先核对实际 ONNX 模型的输入/输出名称、类型和维度，以及对应配置中的 symbols、音素前端设置，再接入推理代码。模型 ZIP 不应提交到 GitHub 仓库。
+## 1.1.0 规划
+- 角色页：导入 ZIP、已安装模型列表、模型菜单与删除确认
+- 单角色语音页：模型信息、文本输入、参数菜单、横向底部操作栏
+- 生成后试听与分享/导出入口
+- 用户页、收藏、使用记录与设置
+- 深浅主题、免责声明和模型完整性检查
+- 更新应用名称与启动视觉
+
+## 模型包
+模型文件不提交到 Git 仓库。模型包下载地址将在获得可公开分享的 ZIP 链接后补充。
+
+## 开发说明
+Android 工程使用 Kotlin、AndroidX、ONNX Runtime Android 和 OpenJTalk。模型文件应按 models/<role>/model.onnx 与 models/<role>/config.json 组织。
