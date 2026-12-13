@@ -64,41 +64,53 @@ jobs:
           python - <<'PY'
           from PIL import Image, ImageStat
           from pathlib import Path
-          from zipfile import ZipFile
+          from zipfile import ZipFile, BadZipFile
           import io
 
-          archive = ZipFile('/tmp/majo-resources.zip')
-          candidates = []
-          for name in archive.namelist():
-              if name.endswith('/'):
-                  continue
-              try:
-                  data = archive.read(name)
-                  im = Image.open(io.BytesIO(data))
-                  im.load()
-                  w, h = im.size
-                  if w >= 200 and h >= 200:
-                      gray = im.convert('L')
-                      brightness = sum(ImageStat.Stat(gray).mean) / len(ImageStat.Stat(gray).mean)
-                      candidates.append((name, data, w, h, brightness))
-              except Exception:
-                  continue
+          archive_path = Path('/tmp/majo-resources.zip')
+          print("Downloaded archive bytes:", archive_path.stat().st_size)
+          found = []
+          def scan_zip(zf, prefix="", depth=0):
+              for name in zf.namelist():
+                  if name.endswith('/'):
+                      continue
+                  try:
+                      data = zf.read(name)
+                  except Exception:
+                      continue
+                  full = prefix + name
+                  try:
+                      im = Image.open(io.BytesIO(data))
+                      im.load()
+                      w, h = im.size
+                      if w >= 100 and h >= 100:
+                          gray = im.convert('L')
+                          brightness = ImageStat.Stat(gray).mean[0]
+                          found.append((full, data, w, h, brightness))
+                          print(f"IMAGE: {full} | {w}x{h} | {len(data)} bytes")
+                      continue
+                  except Exception:
+                      pass
+                  if depth < 3 and data[:4] == b'PK\x03\x04':
+                      try:
+                          scan_zip(ZipFile(io.BytesIO(data)), full + "!/", depth + 1)
+                      except BadZipFile:
+                          pass
 
-          print("Image candidates found in supplied image-only archive:")
-          for name, _, w, h, brightness in candidates:
-              print(f"  {name} | {w}x{h} | brightness={brightness:.1f}")
+          with ZipFile(archive_path) as z:
+              print("Top-level entries:")
+              for n in z.namelist()[:100]:
+                  print(" ", n)
+              scan_zip(z)
 
-          square = [x for x in candidates if 0.90 <= x[2] / x[3] <= 1.10]
-          banners = [x for x in candidates if 1.80 <= x[2] / x[3] <= 2.20 and x[2] >= 1000]
-          if not square:
-              raise SystemExit("No square app-icon image found in supplied archive.")
-          if len(banners) < 2:
-              raise SystemExit(f"Expected two wide disclaimer banners, found {len(banners)}.")
+          square = [x for x in found if 0.90 <= x[2] / x[3] <= 1.10]
+          banners = [x for x in found if 1.80 <= x[2] / x[3] <= 2.20 and x[2] >= 1000]
+          if not square or len(banners) < 2:
+              raise SystemExit(f"Could not identify icon/banner images. square={len(square)}, banners={len(banners)}; see archive listing above.")
 
           icon = max(square, key=lambda x: x[2] * x[3])
           banners.sort(key=lambda x: x[4])
           dark, light = banners[0], banners[-1]
-
           root = Path('app/src/main/res/drawable-nodpi')
           root.mkdir(parents=True, exist_ok=True)
           Image.open(io.BytesIO(icon[1])).convert('RGBA').save(root/'majo_icon.png', optimize=True)
