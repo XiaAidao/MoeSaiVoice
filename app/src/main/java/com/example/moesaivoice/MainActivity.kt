@@ -114,11 +114,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
-    private fun resetPage(title: String, showShare: Boolean = false, showBack: Boolean = false) {
+    private fun resetPage(title: String, showShare: Boolean = false, showBack: Boolean = false, backAction: (() -> Unit)? = null) {
         headerTitle.text = title
         headerActions.removeAllViews()
         if (showBack) {
-            headerActions.addView(actionButton("‹") { showUser() })
+            headerActions.addView(actionButton("‹") { (backAction ?: { showUser() })() })
         }
         if (showShare) headerActions.addView(actionButton("分享") { shareAudio() })
         page.removeAllViews()
@@ -216,9 +216,17 @@ class MainActivity : AppCompatActivity() {
         addText("当前版本：1.1.0（开发中）", 12f)
     }
 
-    private fun installedRoles(): List<Role> = roles.filter {
-        File(filesDir, "models/${it.key}/model.onnx").isFile &&
-            File(filesDir, "models/${it.key}/config.json").isFile
+    private fun installedRoles(): List<Role> {
+        val detected = roles.filter {
+            File(filesDir, "models/${it.key}/model.onnx").isFile &&
+                File(filesDir, "models/${it.key}/config.json").isFile
+        }
+        val saved = prefs.getStringSet("installed_roles", null)
+        if (saved == null) {
+            prefs.edit().putStringSet("installed_roles", detected.map { it.key }.toSet()).apply()
+            return detected
+        }
+        return detected.filter { it.key in saved }
     }
 
     private fun showRoles() {
@@ -270,8 +278,17 @@ class MainActivity : AppCompatActivity() {
     private fun showRoleMenu(role: Role) {
         AlertDialog.Builder(this)
             .setTitle(role.label)
-            .setItems(arrayOf("使用该模型", "删除模型")) { _, which ->
-                if (which == 0) openVoicePage(role) else confirmDelete(role)
+            .setItems(arrayOf("使用该模型", "收藏 / 取消收藏", "删除模型")) { _, which ->
+                when (which) {
+                    0 -> openVoicePage(role)
+                    1 -> {
+                        val set = prefs.getStringSet("favorites", emptySet())?.toMutableSet() ?: mutableSetOf()
+                        if (!set.add(role.key)) set.remove(role.key)
+                        prefs.edit().putStringSet("favorites", set).apply()
+                        Toast.makeText(this, if (role.key in set) "已收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> confirmDelete(role)
+                }
             }.show()
     }
 
@@ -290,7 +307,9 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("确认") { _, _ ->
                 val favorites = prefs.getStringSet("favorites", emptySet())?.toMutableSet() ?: mutableSetOf()
                 favorites.remove(role.key)
-                prefs.edit().putStringSet("favorites", favorites).apply()
+                val installed = prefs.getStringSet("installed_roles", emptySet())?.toMutableSet() ?: mutableSetOf()
+                installed.remove(role.key)
+                prefs.edit().putStringSet("favorites", favorites).putStringSet("installed_roles", installed).apply()
                 if (prefs.getString("default_role", "") == role.key) {
                     prefs.edit().remove("default_role").apply()
                 }
@@ -305,7 +324,7 @@ class MainActivity : AppCompatActivity() {
         history.remove(role.key)
         history.add(role.key)
         prefs.edit().putStringSet("history", history).apply()
-        resetPage(role.label, showShare = true, showBack = false)
+        resetPage(role.label, showShare = true, showBack = true, backAction = { showRoles() })
         val info = card()
         info.addView(makeText(role.label, 21f, true))
         info.addView(makeText("本地角色模型 · 日语语音合成", 13f))
@@ -403,7 +422,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun subPage(title: String) {
-        resetPage(title, showBack = true)
+        resetPage(title, showBack = true, backAction = { showUser() })
     }
 
     private fun showHistory() {
@@ -587,6 +606,13 @@ class MainActivity : AppCompatActivity() {
             catch (_: Exception) {}
             try {
                 importModelZip(uri)
+                val detected = roles.filter {
+                    File(filesDir, "models/${it.key}/model.onnx").isFile &&
+                        File(filesDir, "models/${it.key}/config.json").isFile
+                }.map { it.key }.toSet()
+                val installed = prefs.getStringSet("installed_roles", emptySet())?.toMutableSet() ?: mutableSetOf()
+                installed.addAll(detected)
+                prefs.edit().putStringSet("installed_roles", installed).apply()
                 Toast.makeText(this, "模型 ZIP 导入完成", Toast.LENGTH_LONG).show()
                 showRoles()
             } catch (e: Exception) {
