@@ -1,10 +1,10 @@
-name: Build MoeSaiVoice APK
+name: Build MajoStimme APK
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - majo-stimme-v1.1.0
 
 jobs:
   build:
@@ -35,24 +35,18 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Check source ZIP
+      - name: Verify Android project
         run: |
-          ls -lah
-          test -f MoeSaiVoice_Source_Fixed.zip
-
-      - name: Extract Android project
-        run: |
-          unzip -q MoeSaiVoice_Source_Fixed.zip -d source
-          test -f source/settings.gradle.kts
-          test -f source/app/build.gradle.kts
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
 
       - name: Build APK
-        working-directory: source
         run: gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: MoeSaiVoice-debug-apk
-          path: source/app/build/outputs/apk/debug/*.apk
+          name: MajoStimme-1.1.0-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
