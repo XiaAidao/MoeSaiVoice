@@ -16,6 +16,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import android.app.Dialog
+import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -48,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private var selectedRole = "anan"
     private val requestZip = 4102
     private val requestSave = 4103
+    private val requestBackground = 4104
     @Volatile private var lastWav: ByteArray? = null
     @Volatile private var lastPcm: ShortArray? = null
     @Volatile private var lastSampleRate = 22050
@@ -538,25 +541,61 @@ class MainActivity : AppCompatActivity() {
 
     private fun showDisclaimerPage() {
         subPage("免责声明")
-        val banner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.BOTTOM
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                if (dark) intArrayOf(0xFF30202D.toInt(), 0xFF09090C.toInt())
-                else intArrayOf(0xFFF4DDE8.toInt(), 0xFFFFFFFF.toInt())
-            ).apply { cornerRadius = dp(16).toFloat() }
+        val banner = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(panel, 16)
+            val custom = prefs.getString("custom_disclaimer_background", null)
+            try {
+                if (custom != null) setImageURI(Uri.parse(custom))
+                else setImageResource(if (dark) R.drawable.disclaimer_dark else R.drawable.disclaimer_light)
+            } catch (_: Exception) {
+                setImageResource(if (dark) R.drawable.disclaimer_dark else R.drawable.disclaimer_light)
+            }
+            contentDescription = "MajoStimme 免责声明横幅"
+            setOnClickListener { showDisclaimerBannerFullscreen(this) }
+            setOnLongClickListener { showDisclaimerBackgroundMenu(); true }
         }
-        banner.addView(makeText("MajoStimme", 21f, true))
-        banner.addView(makeText("The Voice of the Witch", 12f))
         page.addView(banner, LinearLayout.LayoutParams(-1, dp(160)))
+        addButton("导入自定义背景图片") { chooseDisclaimerBackground() }
+        addText("轻触横幅可放大查看，长按横幅可更换或恢复默认背景。", 12f)
         addGap(12)
         addText("关于本工具", 17f, true)
         addText("1. 本工具为独立第三方工具，与游戏开发者、发行商及相关权利方没有官方关联。", 14f)
         addText("2. 原创角色、名称及相关素材归各自权利人所有；模型和第三方组件受其各自许可约束。", 14f)
         addText("3. 用户应自行确保使用行为合法、适当，不得用于侵权、欺诈或冒充他人等用途。", 14f)
         addText("4. 未经授权，本工具不代表任何官方或商业合作关系。", 14f)
+    }
+
+    private fun chooseDisclaimerBackground() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, requestBackground)
+    }
+
+    private fun showDisclaimerBackgroundMenu() {
+        AlertDialog.Builder(this).setTitle("背景设置")
+            .setItems(arrayOf("导入自定义图片", "恢复默认免责声明横幅")) { _, which ->
+                if (which == 0) chooseDisclaimerBackground()
+                else {
+                    prefs.edit().remove("custom_disclaimer_background").apply()
+                    showDisclaimerPage()
+                }
+            }.show()
+    }
+
+    private fun showDisclaimerBannerFullscreen(source: ImageView) {
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xFF000000.toInt())
+            setImageDrawable(source.drawable)
+        }
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        image.setOnClickListener { dialog.dismiss() }
+        dialog.setContentView(image)
+        dialog.show()
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
     }
 
     private fun showStartupDisclaimer() {
@@ -643,6 +682,16 @@ class MainActivity : AppCompatActivity() {
                 AlertDialog.Builder(this).setTitle("导入失败")
                     .setMessage(e.message ?: "无法读取模型 ZIP")
                     .setPositiveButton("确定", null).show()
+            }
+        } else if (requestCode == requestBackground && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                prefs.edit().putString("custom_disclaimer_background", uri.toString()).apply()
+                showDisclaimerPage()
+                Toast.makeText(this, "自定义背景已应用", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "无法读取图片：${e.message}", Toast.LENGTH_LONG).show()
             }
         } else if (requestCode == requestSave && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
