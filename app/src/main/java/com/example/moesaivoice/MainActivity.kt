@@ -48,12 +48,12 @@ class MainActivity : AppCompatActivity() {
             layoutParams = ViewGroup.LayoutParams(-1, -1)
         }
         root.addView(TextView(this).apply {
-            text = "MoeSai Voice"
+            text = "MajoStimme"
             textSize = 27f
             gravity = Gravity.CENTER
         }, matchWidth())
         root.addView(TextView(this).apply {
-            text = "魔裁 15 角色日语语音 · 本地模型"
+            text = "The Voice of the Witch"
             textSize = 15f
             gravity = Gravity.CENTER
             setPadding(0, 10, 0, 16)
