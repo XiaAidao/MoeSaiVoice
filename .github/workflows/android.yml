@@ -62,18 +62,23 @@ jobs:
           python -m pip install --quiet gdown pillow
           gdown "1IEeO05WZMwGfT1fNOccfiWuT-RSS7LES" -O /tmp/majo-resources.zip
           mkdir -p /tmp/majo-assets app/src/main/res/drawable-nodpi
-          unzip -q /tmp/majo-resources.zip 'Resources/*' -d /tmp/majo-assets
           python - <<'PY'
           from PIL import Image
           from pathlib import Path
-          root = Path('/tmp/majo-assets/Resources')
-          files = list(root.iterdir())
-          icon = next(p for p in files if p.name.startswith('02_'))
-          dark = next(p for p in files if p.name.startswith('03_'))
-          light = next(p for p in files if p.name.startswith('04_'))
-          Image.open(icon).convert('RGBA').save('app/src/main/res/drawable-nodpi/majo_icon.png', optimize=True)
-          Image.open(dark).convert('RGBA').save('app/src/main/res/drawable-nodpi/disclaimer_dark.png', optimize=True)
-          Image.open(light).convert('RGBA').save('app/src/main/res/drawable-nodpi/disclaimer_light.png', optimize=True)
+          from zipfile import ZipFile
+          import io
+          archive = ZipFile('/tmp/majo-resources.zip')
+          entries = [n for n in archive.namelist() if not n.endswith('/')]
+          def find(prefix):
+              matches = [n for n in entries if Path(n).name.startswith(prefix)]
+              if len(matches) != 1:
+                  raise SystemExit(f'Expected one {prefix} image, found: {matches[:10]}')
+              return Image.open(io.BytesIO(archive.read(matches[0]))).convert('RGBA')
+          root = Path('app/src/main/res/drawable-nodpi')
+          root.mkdir(parents=True, exist_ok=True)
+          find('02_').save(root/'majo_icon.png', optimize=True)
+          find('03_').save(root/'disclaimer_dark.png', optimize=True)
+          find('04_').save(root/'disclaimer_light.png', optimize=True)
           for density, size in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:
               out=Path(f'app/src/main/res/mipmap-{density}')
               out.mkdir(parents=True, exist_ok=True)
