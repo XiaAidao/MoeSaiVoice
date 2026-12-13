@@ -213,6 +213,11 @@ class MainActivity : AppCompatActivity() {
         box.addView(makeText("选择角色、输入日语文本，即可在设备本地生成语音。", 14f))
         page.addView(box, LinearLayout.LayoutParams(-1, -2))
         addGap(16)
+        val defaultKey = prefs.getString("default_role", null)
+        val defaultRole = installedRoles().firstOrNull { it.key == defaultKey }
+        if (defaultRole != null) {
+            addButton("使用默认角色：${defaultRole.label}") { openVoicePage(defaultRole) }
+        }
         addButton("进入角色列表") { showRoles() }
         addText("当前版本：1.1.0（开发中）", 12f)
     }
@@ -433,8 +438,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun subPage(title: String) {
-        resetPage(title, showBack = true, backAction = { showUser() })
+    private fun subPage(title: String, back: () -> Unit = { showUser() }) {
+        resetPage(title, showBack = true, backAction = back)
     }
 
     private fun showHistory() {
@@ -477,7 +482,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showVoiceSettings() {
-        subPage("语音合成")
+        subPage("语音合成", back = { showSettings() })
         addText("高质量合成模式", 16f, true)
         addText("当前模型使用本地 ONNX 推理。高质量模式是否可切换，需要先确认模型导出参数和设备兼容性。", 13f)
         addText("输出格式：WAV", 14f)
@@ -485,7 +490,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showThemeSettings() {
-        subPage("主题外观")
+        subPage("主题外观", back = { showSettings() })
         addText("选择应用主题", 15f, true)
         listOf("system" to "跟随系统主题", "dark" to "深色模式", "light" to "浅色模式").forEach { (key, label) ->
             addButton(if (prefs.getString("theme", "system") == key) "✓ $label" else label) {
@@ -497,20 +502,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showLanguageSettings() {
-        subPage("应用语言")
+        subPage("应用语言", back = { showSettings() })
         addText("当前界面语言：简体中文", 14f)
         addText("其他语言选项将在后续版本接入。", 12f)
     }
 
     private fun showModelSettings() {
-        subPage("模型管理")
+        subPage("模型管理", back = { showSettings() })
         addButton("检查模型完整性") { checkModelIntegrity(true) }
         addButton("重新扫描已安装模型") { showRoles() }
         addText("模型目录：应用私有存储 / models/角色ID/", 12f)
     }
 
     private fun showStorageSettings() {
-        subPage("存储管理")
+        subPage("存储管理", back = { showSettings() })
         val modelRoot = File(filesDir, "models")
         val size = modelRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         addText("模型文件占用：${size / (1024 * 1024)} MB", 15f, true)
