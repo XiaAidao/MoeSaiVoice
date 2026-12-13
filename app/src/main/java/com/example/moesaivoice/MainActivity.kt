@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = dp(radius).toFloat()
         }
 
-    private fun addButton(label: String, action: () -> Unit, enabled: Boolean = true) {
+    private fun addButton(label: String, enabled: Boolean = true, action: () -> Unit) {
         val button = Button(this).apply {
             text = label
             isEnabled = enabled
