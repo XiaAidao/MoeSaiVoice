@@ -47,6 +47,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var japaneseInput: EditText
     private var generateButton: Button? = null
+    private var speedLabel: TextView? = null
     private var selectedRole = "anan"
     private val requestZip = 4102
     private val requestSave = 4103
@@ -353,6 +354,27 @@ class MainActivity : AppCompatActivity() {
             background = rounded(panel, 14)
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(220)))
+        val savedSpeed = prefs.getFloat("speech_speed", 1.0f).coerceIn(0.7f, 1.3f)
+        val speedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        speedRow.addView(makeText("语速", 14f, true), LinearLayout.LayoutParams(dp(54), -2))
+        speedLabel = makeText(String.format(java.util.Locale.US, "%.1f×", savedSpeed), 14f, true)
+        speedRow.addView(speedLabel, LinearLayout.LayoutParams(dp(54), -2))
+        val speedSeek = SeekBar(this).apply {
+            max = 60
+            progress = ((savedSpeed - 0.7f) * 100f).roundToInt().coerceIn(0, 60)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val value = 0.7f + progress / 100f
+                    speedLabel?.text = String.format(java.util.Locale.US, "%.1f×", value)
+                    prefs.edit().putFloat("speech_speed", value).apply()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        speedRow.addView(speedSeek, LinearLayout.LayoutParams(0, -2, 1f))
+        page.addView(speedRow, LinearLayout.LayoutParams(-1, -2))
+        addText("0.7× 较慢　　1.0× 原速　　1.3× 较快", 11f)
         status = makeText("请输入文本", 12f)
         page.addView(status)
         japaneseInput.addTextChangedListener(object : android.text.TextWatcher {
@@ -758,13 +780,15 @@ class MainActivity : AppCompatActivity() {
                 val sampleRate = config.optJSONObject("data")?.optInt("sampling_rate", 22050) ?: 22050
                 val audio = runVitsOnnx(model, ids)
                 require(audio.isNotEmpty()) { "模型返回了空音频" }
-                val pcm = ShortArray(audio.size) { i -> (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort() }
+                val rawPcm = ShortArray(audio.size) { i -> (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort() }
+                val speed = prefs.getFloat("speech_speed", 1.0f).coerceIn(0.7f, 1.3f)
+                val pcm = if (kotlin.math.abs(speed - 1.0f) < 0.01f) rawPcm else timeStretchWsola(rawPcm, speed, sampleRate)
                 val wav = encodeWav(pcm, sampleRate)
                 lastPcm = pcm
                 lastSampleRate = sampleRate
                 lastWav = wav
                 runOnUiThread {
-                    status.text = "合成成功 · ${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒"
+                    status.text = "合成成功 · ${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒 · ${"%.1f".format(speed)}×"
                 }
             } catch (e: Throwable) {
                 runOnUiThread { status.text = "合成失败：${e.javaClass.simpleName}\n${e.message ?: "无详细错误"}" }
@@ -794,6 +818,50 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // WSOLA time stretching: adjust duration while approximately preserving pitch.
+    private fun timeStretchWsola(input: ShortArray, speed: Float, sampleRate: Int): ShortArray {
+        if (input.size < sampleRate / 5) return input
+        val window = (sampleRate * 0.032).roundToInt().coerceAtLeast(256)
+        val overlap = window / 2
+        val hop = window - overlap
+        val search = (sampleRate * 0.008).roundToInt()
+        val output = ArrayList<Float>((input.size / speed).coerceAtLeast(window))
+        var analysis = 0.0
+        while (analysis.toInt() + window < input.size) {
+            val expected = analysis.roundToInt()
+            var best = expected.coerceIn(0, input.size - window)
+            if (output.size >= overlap) {
+                var bestScore = Double.NEGATIVE_INFINITY
+                val start = (expected - search).coerceAtLeast(0)
+                val end = (expected + search).coerceAtMost(input.size - window)
+                val stride = (sampleRate / 4000).coerceAtLeast(1)
+                var candidate = start
+                while (candidate <= end) {
+                    var dot = 0.0; var aa = 1.0; var bb = 1.0
+                    for (i in 0 until overlap step 4) {
+                        val x = output[output.size - overlap + i].toDouble()
+                        val y = input[candidate + i].toDouble()
+                        dot += x * y; aa += x * x; bb += y * y
+                    }
+                    val score = dot / kotlin.math.sqrt(aa * bb)
+                    if (score > bestScore) { bestScore = score; best = candidate }
+                    candidate += stride
+                }
+            }
+            val frame = FloatArray(window) { input[best + it].toFloat() }
+            if (output.isEmpty()) { for (v in frame) output.add(v) }
+            else {
+                val base = output.size - overlap
+                for (i in 0 until overlap) {
+                    val t = i.toFloat() / overlap
+                    output[base + i] = output[base + i] * (1f - t) + frame[i] * t
+                }
+                for (i in overlap until window) output.add(frame[i])
+            }
+            analysis += hop * speed
+        }
+        return ShortArray(output.size) { output[it].roundToInt().coerceIn(-32768, 32767).toShort() }
+    }
     private fun encodeWav(pcm: ShortArray, sampleRate: Int): ByteArray {
         val dataSize = pcm.size * 2
         val buffer = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
