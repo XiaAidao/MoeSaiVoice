@@ -22,10 +22,21 @@ class JapaneseVitsFrontend(
 
     fun sequenceForJapanese(text: String): LongArray {
         require(text.isNotBlank()) { "请输入日语文本" }
-        val marked = "[JA]$text[JA]"
+        val normalizedText = text.replace("\\r\\n", "\\n").replace('\\r', '\\n')
+        val marked = "[JA]$normalizedText[JA]"
         val cleaned = cleanMixtureText(marked)
         val rawIds = ArrayList<Long>()
-        cleaned.forEach { ch -> symbolIds[ch.toString()]?.let { rawIds.add(it.toLong()) } }
+        val pauseId = symbolIds["pau"]?.toLong()
+        cleaned.forEach { ch ->
+            val token = ch.toString()
+            symbolIds[token]?.let { rawIds.add(it.toLong()) }
+            // The model's learned "pau" token gives punctuation a real pause.
+            // Keep the existing full-stop behavior unchanged.
+            if (pauseId != null && (ch == ',' || ch == '?' || ch == '!' ||
+                    ch == ';' || ch == ':' || ch == '\\n')) {
+                rawIds.add(pauseId)
+            }
+        }
         require(rawIds.isNotEmpty()) { "文本没有转换成模型可识别的符号，请检查模型 config.json" }
 
         if (!addBlank) return rawIds.toLongArray()
@@ -108,7 +119,7 @@ class JapaneseVitsFrontend(
 
     private fun unidecodePunctuation(value: String): String {
         val map = mapOf(
-            "。" to ".", "、" to ",", "！" to "!", "？" to "?", "；" to ";",
+            "。" to ".", "、" to ",", "，" to ",", "！" to "!", "？" to "?", "；" to ";",
             "：" to ":", "（" to "(", "）" to ")", "「" to "", "」" to "",
             "『" to "", "』" to "", "〜" to "~", "～" to "~", "—" to "-",
             "－" to "-", "… " to "...", "　" to ""
