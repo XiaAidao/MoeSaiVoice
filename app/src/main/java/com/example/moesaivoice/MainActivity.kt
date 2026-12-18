@@ -825,7 +825,7 @@ class MainActivity : AppCompatActivity() {
         val overlap = window / 2
         val hop = window - overlap
         val search = (sampleRate * 0.008).roundToInt()
-        val output = ArrayList<Float>((input.size / speed).coerceAtLeast(window))
+        val output = ArrayList<Float>((input.size / speed).roundToInt().coerceAtLeast(window))
         var analysis = 0.0
         while (analysis.toInt() + window < input.size) {
             val expected = analysis.roundToInt()
