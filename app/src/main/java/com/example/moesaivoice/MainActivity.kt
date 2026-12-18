@@ -821,7 +821,7 @@ class MainActivity : AppCompatActivity() {
     // WSOLA time stretching: adjust duration while approximately preserving pitch.
     private fun timeStretchWsola(input: ShortArray, speed: Float, sampleRate: Int): ShortArray {
         val rate = speed.coerceIn(0.7f, 1.3f)
-        if (input.size < sampleRate / 5 || kotlin.math.abs(rate - 1.0f) < 0.01f) return input
+        if (input.size <= 0 || kotlin.math.abs(rate - 1.0f) < 0.01f) return input
 
         val window = (sampleRate * 0.032).roundToInt().coerceAtLeast(256)
         if (input.size <= window) return input
