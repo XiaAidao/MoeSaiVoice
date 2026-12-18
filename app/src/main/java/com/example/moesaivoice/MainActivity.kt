@@ -820,48 +820,73 @@ class MainActivity : AppCompatActivity() {
 
     // WSOLA time stretching: adjust duration while approximately preserving pitch.
     private fun timeStretchWsola(input: ShortArray, speed: Float, sampleRate: Int): ShortArray {
-        if (input.size < sampleRate / 5) return input
+        val rate = speed.coerceIn(0.7f, 1.3f)
+        if (input.size < sampleRate / 5 || kotlin.math.abs(rate - 1.0f) < 0.01f) return input
+
         val window = (sampleRate * 0.032).roundToInt().coerceAtLeast(256)
+        if (input.size <= window) return input
         val overlap = window / 2
-        val hop = window - overlap
+        val synthesisHop = window - overlap
         val search = (sampleRate * 0.008).roundToInt()
-        val output = ArrayList<Float>((input.size / speed).roundToInt().coerceAtLeast(window))
+        val lastStart = input.size - window
+        val estimatedFrames = (lastStart / (synthesisHop * rate)).toInt() + 2
+        val output = ArrayList<Float>(window + estimatedFrames * synthesisHop)
         var analysis = 0.0
-        while (analysis.toInt() + window < input.size) {
-            val expected = analysis.roundToInt()
-            var best = expected.coerceIn(0, input.size - window)
+
+        while (true) {
+            val expected = analysis.roundToInt().coerceIn(0, lastStart)
+            val finalFrame = expected >= lastStart
+            var best = expected
+
             if (output.size >= overlap) {
                 var bestScore = Double.NEGATIVE_INFINITY
                 val start = (expected - search).coerceAtLeast(0)
-                val end = (expected + search).coerceAtMost(input.size - window)
+                val end = (expected + search).coerceAtMost(lastStart)
                 val stride = (sampleRate / 4000).coerceAtLeast(1)
                 var candidate = start
                 while (candidate <= end) {
-                    var dot = 0.0; var aa = 1.0; var bb = 1.0
+                    var dot = 0.0
+                    var aa = 1.0
+                    var bb = 1.0
                     for (i in 0 until overlap step 4) {
                         val x = output[output.size - overlap + i].toDouble()
                         val y = input[candidate + i].toDouble()
-                        dot += x * y; aa += x * x; bb += y * y
+                        dot += x * y
+                        aa += x * x
+                        bb += y * y
                     }
                     val score = dot / kotlin.math.sqrt(aa * bb)
-                    if (score > bestScore) { bestScore = score; best = candidate }
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = candidate
+                    }
                     candidate += stride
                 }
+                if (finalFrame) best = lastStart
             }
-            val frame = FloatArray(window) { input[best + it].toFloat() }
-            if (output.isEmpty()) { for (v in frame) output.add(v) }
-            else {
-                val base = output.size - overlap
+
+            val base = output.size - overlap
+            if (output.isEmpty()) {
+                for (i in 0 until window) output.add(input[best + i].toFloat())
+            } else {
                 for (i in 0 until overlap) {
-                    val t = i.toFloat() / overlap
-                    output[base + i] = output[base + i] * (1f - t) + frame[i] * t
+                    val t = i.toFloat() / (overlap - 1).coerceAtLeast(1)
+                    val oldSample = output[base + i]
+                    val newSample = input[best + i].toFloat()
+                    output[base + i] = oldSample * (1f - t) + newSample * t
                 }
-                for (i in overlap until window) output.add(frame[i])
+                for (i in overlap until window) output.add(input[best + i].toFloat())
             }
-            analysis += hop * speed
+
+            if (finalFrame) break
+            analysis += synthesisHop * rate
         }
-        return ShortArray(output.size) { output[it].roundToInt().coerceIn(-32768, 32767).toShort() }
+
+        return ShortArray(output.size) {
+            output[it].roundToInt().coerceIn(-32768, 32767).toShort()
+        }
     }
+
     private fun encodeWav(pcm: ShortArray, sampleRate: Int): ByteArray {
         val dataSize = pcm.size * 2
         val buffer = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
