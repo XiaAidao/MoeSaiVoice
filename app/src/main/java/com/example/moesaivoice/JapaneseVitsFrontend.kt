@@ -22,7 +22,7 @@ class JapaneseVitsFrontend(
 
     fun sequenceForJapanese(text: String): LongArray {
         require(text.isNotBlank()) { "请输入日语文本" }
-        val normalizedText = text.replace("\\r\\n", "\\n").replace('\\r', '\\n')
+        val normalizedText = text.replace("\r\n", "\n").replace('\r', '\n')
         val marked = "[JA]$normalizedText[JA]"
         val cleaned = cleanMixtureText(marked)
         val rawIds = ArrayList<Long>()
@@ -33,7 +33,7 @@ class JapaneseVitsFrontend(
             // The model's learned "pau" token gives punctuation a real pause.
             // Keep the existing full-stop behavior unchanged.
             if (pauseId != null && (ch == ',' || ch == '?' || ch == '!' ||
-                    ch == ';' || ch == ':' || ch == '\\n')) {
+                    ch == ';' || ch == ':' || ch == '\n')) {
                 rawIds.add(pauseId)
             }
         }
