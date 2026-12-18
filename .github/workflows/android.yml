@@ -2,9 +2,6 @@ name: Build MajoStimme APK
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - majo-stimme-v1.1.0
 
 jobs:
   build:
