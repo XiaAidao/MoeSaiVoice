@@ -1021,7 +1021,7 @@ class MainActivity : AppCompatActivity() {
                 val segments = VoiceMarkupParser.parse(text)
                 require(segments.isNotEmpty()) { "控制代码之外没有可合成的日语文本" }
                 val openJtalk = OpenJtalkWrapper()
-                if (!openJtalk.initializeWithDictionary(this)) error("OpenJTalk 初始化失败")
+                if (!openJtalk.initializeWithDictionary(this)) error("OpenJTalk 初始化失败：${openJtalk.initializationError()}")
                 val config = JSONObject(configFile.readText())
                 val frontend = JapaneseVitsFrontend(config, openJtalk)
                 val sampleRate = config.optJSONObject("data")?.optInt("sampling_rate", 22050) ?: 22050
