@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private val requestZip = 4102
     private val requestSave = 4103
     private val requestBackground = 4104
+    private val requestTranslationPack = 4105
     @Volatile private var lastWav: ByteArray? = null
     @Volatile private var lastPcm: ShortArray? = null
     @Volatile private var lastSampleRate = 22050
@@ -551,6 +552,7 @@ class MainActivity : AppCompatActivity() {
             "主题外观" to { showThemeSettings() },
             "应用语言" to { showLanguageSettings() },
             "模型管理" to { showModelSettings() },
+            "本地翻译包" to { showTranslationPacks() },
             "存储管理" to { showStorageSettings() }
         ).forEach { (label, action) ->
             addButton(label) { action() }
@@ -588,6 +590,64 @@ class MainActivity : AppCompatActivity() {
         addButton("检查模型完整性") { checkModelIntegrity(true) }
         addButton("重新扫描已安装模型") { showRoles() }
         addText("模型目录：应用私有存储 / models/角色ID/", 12f)
+    }
+
+    private fun showTranslationPacks() {
+        subPage("本地翻译包", back = { showSettings() })
+        val intro = card()
+        intro.addView(makeText("自动识别格式并导入兼容模型", 17f, true))
+        intro.addView(makeText("从手机文件中选择翻译包。应用会检查包清单、模型格式、推理引擎声明、语言和必要资源；不会仅凭扩展名就把模型标记为可用。", 13f))
+        page.addView(intro, LinearLayout.LayoutParams(-1, -2))
+        addGap(10)
+        addButton("＋ 导入翻译包（自动识别）") { chooseTranslationPack() }
+        addGap(8)
+        addText("已导入的翻译包", 16f, true)
+        val packs = TranslationPackManager(this).installed()
+        if (packs.isEmpty()) {
+            addText("暂无本地翻译包。", 13f)
+        } else {
+            packs.forEach { pack ->
+                val item = card()
+                item.addView(makeText(pack.name, 16f, true))
+                item.addView(makeText("格式：${pack.format}  ·  引擎：${pack.backend}", 12f))
+                item.addView(makeText("语言：${pack.languages.joinToString("、")}", 12f))
+                item.addView(makeText("许可：${pack.license}  ·  来源：${pack.source}", 11f))
+                val state = if (pack.runnable) "可用" else "已识别并保存 · 当前版本尚未接入推理适配器"
+                item.addView(makeText(state, 12f, true))
+                item.addView(makeText(pack.note, 11f))
+                val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val remove = Button(this).apply {
+                    text = "删除"
+                    setOnClickListener {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("删除翻译包")
+                            .setMessage("确定删除「${pack.name}」吗？")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("删除") { _, _ ->
+                                TranslationPackManager(this@MainActivity).remove(pack.id)
+                                showTranslationPacks()
+                            }.show()
+                    }
+                }
+                actions.addView(remove)
+                item.addView(actions)
+                page.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(8)
+                })
+            }
+        }
+        addGap(8)
+        addText("当前导入器接受 ZIP 格式的 MoeSaiVoice 翻译包。包内需包含 manifest.json、模型文件及相应 tokenizer 资源。GGUF / ONNX 会自动识别；模型架构与运行引擎仍需匹配。", 11f)
+        addText("注意：识别并保存不等于已经可以翻译。只有对应推理引擎和翻译适配器完成接入后，模型才会显示为可运行。", 11f)
+    }
+
+    private fun chooseTranslationPack() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed"))
+        }
+        startActivityForResult(intent, requestTranslationPack)
     }
 
     private fun showStorageSettings() {
@@ -743,7 +803,23 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Android")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == requestZip && resultCode == Activity.RESULT_OK) {
+        if (requestCode == requestTranslationPack && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val result = TranslationPackManager(this).importZip(uri)
+                val pack = result.pack
+                AlertDialog.Builder(this)
+                    .setTitle("翻译包已识别并导入")
+                    .setMessage("名称：${pack.name}\n格式：${pack.format}\n推理引擎：${pack.backend}\n语言：${pack.languages.joinToString("、")}\n\n${pack.note}")
+                    .setPositiveButton("查看翻译包") { _, _ -> showTranslationPacks() }
+                    .setNegativeButton("关闭", null)
+                    .show()
+            } catch (e: Exception) {
+                AlertDialog.Builder(this).setTitle("翻译包导入失败")
+                    .setMessage(e.message ?: "无法识别该翻译包")
+                    .setPositiveButton("确定", null).show()
+            }
+        } else if (requestCode == requestZip && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             catch (_: Exception) {}
