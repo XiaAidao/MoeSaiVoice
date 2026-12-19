@@ -796,7 +796,7 @@ class MainActivity : AppCompatActivity() {
             status.text = "请先输入或翻译日语文本。"
             return
         }
-        if (Regex("""<\s*(Tempo|Emotion|Länge)\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(raw)) {
+        if (Regex("""<\s*(Tempo|Emotion|Länge|Pause)\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(raw)) {
             status.text = "检测到已有控制代码；为避免覆盖你的设置，本次没有自动添加。"
             return
         }
