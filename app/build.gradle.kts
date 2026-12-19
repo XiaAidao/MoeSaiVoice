@@ -21,6 +21,7 @@ android {
         viewBinding = true
     }
 
+    // Build the OpenJTalk JNI bridge into lib/arm64-v8a/ for the VITS frontend.
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
