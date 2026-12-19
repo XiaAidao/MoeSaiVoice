@@ -386,8 +386,24 @@ class MainActivity : AppCompatActivity() {
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(170)))
         addText("代码示例：<Tempo=0.70>待って…… <Länge=2>いやー！ <Pause=500>", 11f)
-        addButton("自动语气建议（按标点调整节奏）") { suggestDeliveryMarkup() }
-        addText("注意：语气标签会被识别并从朗读文本中移除；当前 VITS 模型尚未提供真正的情绪控制输入。", 11f)
+        val autoDeliverySwitch = CheckBox(this).apply {
+            text = "启用自动语气建议（默认关闭）"
+            setTextColor(fg)
+            isChecked = prefs.getBoolean("auto_delivery_enabled", false)
+        }
+        page.addView(autoDeliverySwitch, LinearLayout.LayoutParams(-1, -2))
+        val autoDeliveryButton = Button(this).apply {
+            text = "生成一次语气建议（由你决定是否保留）"
+            visibility = if (autoDeliverySwitch.isChecked) View.VISIBLE else View.GONE
+            setOnClickListener { suggestDeliveryMarkup() }
+        }
+        page.addView(autoDeliveryButton, LinearLayout.LayoutParams(-1, -2))
+        autoDeliverySwitch.setOnCheckedChangeListener { _, enabled ->
+            prefs.edit().putBoolean("auto_delivery_enabled", enabled).apply()
+            autoDeliveryButton.visibility = if (enabled) View.VISIBLE else View.GONE
+            status.text = if (enabled) "自动建议已开启；只有点击按钮时才会生成建议。" else "自动建议已关闭；语气完全由你手动控制。"
+        }
+        addText("关闭时不会自动判断或修改文本。语气标签目前只作外部节奏控制，不代表模型具备真实情绪输入。", 11f)
         val speedKey = "speech_speed_$selectedRole"
         val savedSpeed = prefs.getFloat(speedKey, 0.7f).coerceIn(0.5f, 1.3f)
         val speedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
