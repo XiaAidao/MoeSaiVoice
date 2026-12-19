@@ -68,9 +68,21 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selectedRole = prefs.getString("default_role", "anan") ?: "anan"
+        migrateDefaultSpeechSpeed()
         buildShell()
         if (prefs.getInt("startup_disclaimer_version", 0) < 3) showStartupDisclaimer()
         else checkModelIntegrity()
+    }
+
+    private fun migrateDefaultSpeechSpeed() {
+        val editor = prefs.edit()
+        roles.forEach { role ->
+            val key = "speech_speed_${role.key}"
+            if (prefs.contains(key) && kotlin.math.abs(prefs.getFloat(key, 0.8f) - 0.8f) < 0.001f) {
+                editor.putFloat(key, 0.7f)
+            }
+        }
+        editor.apply()
     }
 
     private fun buildShell() {
@@ -355,7 +367,7 @@ class MainActivity : AppCompatActivity() {
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(220)))
         val speedKey = "speech_speed_$selectedRole"
-        val savedSpeed = prefs.getFloat(speedKey, 0.8f).coerceIn(0.5f, 1.3f)
+        val savedSpeed = prefs.getFloat(speedKey, 0.7f).coerceIn(0.5f, 1.3f)
         val speedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         speedRow.addView(makeText("语速", 14f, true), LinearLayout.LayoutParams(dp(54), -2))
         speedLabel = makeText(String.format(java.util.Locale.US, "%.2f×", savedSpeed), 14f, true)
@@ -375,7 +387,7 @@ class MainActivity : AppCompatActivity() {
         }
         speedRow.addView(speedSeek, LinearLayout.LayoutParams(0, -2, 1f))
         page.addView(speedRow, LinearLayout.LayoutParams(-1, -2))
-        addText("0.50× 更慢　　0.80× 推荐　　1.00× 原速　　1.30× 更快", 11f)
+        addText("0.50× 更慢　　0.70× 推荐　　1.00× 原速　　1.30× 更快", 11f)
         status = makeText("请输入文本", 12f)
         page.addView(status)
         japaneseInput.addTextChangedListener(object : android.text.TextWatcher {
@@ -782,7 +794,7 @@ class MainActivity : AppCompatActivity() {
                 val audio = runVitsOnnx(model, ids)
                 require(audio.isNotEmpty()) { "模型返回了空音频" }
                 val rawPcm = ShortArray(audio.size) { i -> (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort() }
-                val speed = prefs.getFloat("speech_speed_$role", 0.8f).coerceIn(0.5f, 1.3f)
+                val speed = prefs.getFloat("speech_speed_$role", 0.7f).coerceIn(0.5f, 1.3f)
                 val pcm = if (kotlin.math.abs(speed - 1.0f) < 0.01f) rawPcm else timeStretchWsola(rawPcm, speed, sampleRate)
                 val wav = encodeWav(pcm, sampleRate)
                 lastPcm = pcm
