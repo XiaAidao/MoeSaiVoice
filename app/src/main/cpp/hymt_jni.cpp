@@ -82,6 +82,10 @@ Java_com_example_moesaivoice_HyMtNative_nativeLoad(
     std::string error;
     hymt::EngineOptions options;
     options.num_threads = threads > 0 ? threads : 0;
+    // Keep the Android footprint bounded on 8 GB-class phones.
+    // Translation requests are sequential in the app, so one batch is sufficient.
+    options.max_context = 4096;
+    options.max_batch = 1;
     auto engine = hymt::Engine::Load(toUtf8(env, model_path), options, &error);
     if (!engine) {
         jclass exception = env->FindClass("java/lang/IllegalStateException");
