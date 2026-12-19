@@ -76,7 +76,7 @@ class TranslationPackManager(private val context: Context) {
                 val entries = zip.entries().asSequence().toList()
                 require(entries.size <= MAX_ENTRIES) { "压缩包文件数量过多" }
                 entries.forEach { entry ->
-                    val name = entry.name.replace('\\\\', '/')
+                    val name = entry.name.replace('\\', '/')
                     require(!name.startsWith("/") && name.split('/').none { it == ".." }) {
                         "压缩包包含不安全路径"
                     }
