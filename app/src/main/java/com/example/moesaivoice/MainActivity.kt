@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var headerActions: LinearLayout
     private lateinit var bottomNav: LinearLayout
     private lateinit var status: TextView
+    private lateinit var chineseInput: EditText
     private lateinit var japaneseInput: EditText
     private var generateButton: Button? = null
     private var speedLabel: TextView? = null
@@ -354,12 +355,27 @@ class MainActivity : AppCompatActivity() {
         info.addView(makeText("本地角色模型 · 日语语音合成", 13f))
         page.addView(info, LinearLayout.LayoutParams(-1, -2))
         addGap(10)
-        addText("输入要合成的日语文本", 14f, true)
+        addText("中文原文", 14f, true)
+        chineseInput = EditText(this).apply {
+            hint = "输入中文内容"
+            minLines = 3
+            maxLines = 6
+            gravity = Gravity.TOP
+            textSize = 16f
+            setTextColor(fg)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(panel, 14)
+        }
+        page.addView(chineseInput, LinearLayout.LayoutParams(-1, dp(112)))
+        addButton("翻译为日语") { translateChineseToJapanese() }
+        addGap(4)
+        addText("日语译文（可修改，也可加入德语控制代码）", 14f, true)
         japaneseInput = EditText(this).apply {
             setText("")
-            hint = "请输入日语文本"
-            minLines = 8
-            maxLines = 14
+            hint = "翻译结果会显示在这里；也可以直接输入日语"
+            minLines = 5
+            maxLines = 10
             gravity = Gravity.TOP
             textSize = 17f
             setTextColor(fg)
@@ -367,7 +383,9 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = rounded(panel, 14)
         }
-        page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(220)))
+        page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(170)))
+        addText("代码示例：<Tempo=0.70> 等待…… <Länge=2> いやー！ <Pause=500>", 11f)
+        addText("注意：语气标签会被识别并从朗读文本中移除；当前 VITS 模型尚未提供真正的情绪控制输入。", 11f)
         val speedKey = "speech_speed_$selectedRole"
         val savedSpeed = prefs.getFloat(speedKey, 0.7f).coerceIn(0.5f, 1.3f)
         val speedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -390,14 +408,14 @@ class MainActivity : AppCompatActivity() {
         speedRow.addView(speedSeek, LinearLayout.LayoutParams(0, -2, 1f))
         page.addView(speedRow, LinearLayout.LayoutParams(-1, -2))
         addText("0.50× 更慢　　0.70× 推荐　　1.00× 原速　　1.30× 更快", 11f)
-        status = makeText("请输入文本", 12f)
+        status = makeText("输入中文后可翻译，或直接编辑日语译文。", 12f)
         page.addView(status)
         japaneseInput.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 val hasText = !s.isNullOrBlank()
                 generateButton?.isEnabled = hasText
-                status.text = if (hasText) "准备就绪，可以生成语音。" else "请输入文本"
+                status.text = if (hasText) "日语文本已就绪，可以生成语音。" else "请输入中文或日语文本"
             }
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
@@ -771,6 +789,96 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun translateChineseToJapanese() {
+        val source = chineseInput.text?.toString().orEmpty().trim()
+        if (source.isBlank()) {
+            status.text = "请先输入中文原文。"
+            return
+        }
+        val startTranslation = {
+            status.text = "正在翻译为日语……"
+            Thread {
+                try {
+                    val translated = translateWithMyMemory(source)
+                    runOnUiThread {
+                        japaneseInput.setText(translated)
+                        status.text = "翻译完成，请检查并修改日语译文后再合成。"
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        status.text = "翻译失败：${e.message ?: e.javaClass.simpleName}。你仍可手动输入日语译文。"
+                    }
+                }
+            }.start()
+        }
+        if (!prefs.getBoolean("translation_privacy_consent", false)) {
+            AlertDialog.Builder(this)
+                .setTitle("在线翻译说明")
+                .setMessage("翻译功能会将你输入的中文发送给 MyMemory 翻译服务处理。匿名使用额度为每天约 5000 个字符；翻译质量可能需要人工检查。是否继续？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("继续") { _, _ ->
+                    prefs.edit().putBoolean("translation_privacy_consent", true).apply()
+                    startTranslation()
+                }
+                .show()
+        } else {
+            startTranslation()
+        }
+    }
+
+    private fun translateWithMyMemory(source: String): String {
+        val chunks = splitUtf8Chunks(source, 430)
+        val output = StringBuilder()
+        chunks.forEachIndexed { index, chunk ->
+            if (index > 0) Thread.sleep(350)
+            val query = java.net.URLEncoder.encode(chunk, "UTF-8")
+            val url = java.net.URL("https://api.mymemory.translated.net/get?q=$query&langpair=zh-CN%7Cja&mt=1")
+            val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 15000
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONObject(body)
+                if (json.optInt("responseStatus") != 200) {
+                    error(json.optString("responseDetails").ifBlank { "翻译服务暂不可用或已达到每日额度" })
+                }
+                val translated = json.optJSONObject("responseData")?.optString("translatedText").orEmpty()
+                if (translated.isBlank() || translated.contains("MYMEMORY WARNING", true)) {
+                    error("翻译服务没有返回有效译文")
+                }
+                output.append(translated)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        return output.toString().trim().also { require(it.isNotBlank()) { "没有获得日语译文" } }
+    }
+
+    private fun splitUtf8Chunks(text: String, maxBytes: Int): List<String> {
+        val chunks = ArrayList<String>()
+        val current = StringBuilder()
+        var currentBytes = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            val piece = String(Character.toChars(codePoint))
+            val bytes = piece.toByteArray(Charsets.UTF_8).size
+            if (currentBytes + bytes > maxBytes && current.isNotEmpty()) {
+                chunks.add(current.toString())
+                current.setLength(0)
+                currentBytes = 0
+            }
+            current.append(piece)
+            currentBytes += bytes
+            index += Character.charCount(codePoint)
+        }
+        if (current.isNotEmpty()) chunks.add(current.toString())
+        return chunks
+    }
+
     private fun synthesizeSelectedRole() {
         val role = selectedRole
         val model = File(filesDir, "models/$role/model.onnx")
@@ -781,29 +889,56 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (text.isBlank()) {
-            status.text = "请输入文本"
+            status.text = "请输入中文并翻译，或直接输入日语文本。"
             return
         }
         status.text = "正在准备 OpenJTalk 和 ONNX……首次运行请稍候。"
         Thread {
             try {
+                val segments = VoiceMarkupParser.parse(text)
+                require(segments.isNotEmpty()) { "控制代码之外没有可合成的日语文本" }
                 val openJtalk = OpenJtalkWrapper()
                 if (!openJtalk.initializeWithDictionary(this)) error("OpenJTalk 初始化失败")
                 val config = JSONObject(configFile.readText())
                 val frontend = JapaneseVitsFrontend(config, openJtalk)
-                val ids = frontend.sequenceForJapanese(text)
                 val sampleRate = config.optJSONObject("data")?.optInt("sampling_rate", 22050) ?: 22050
-                val audio = runVitsOnnx(model, ids)
-                require(audio.isNotEmpty()) { "模型返回了空音频" }
-                val rawPcm = ShortArray(audio.size) { i -> (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort() }
-                val speed = prefs.getFloat("speech_speed_$role", 0.7f).coerceIn(0.5f, 1.3f)
-                val pcm = if (kotlin.math.abs(speed - 1.0f) < 0.01f) rawPcm else timeStretchWsola(rawPcm, speed, sampleRate)
+                val baseSpeed = prefs.getFloat("speech_speed_$role", 0.7f).coerceIn(0.5f, 1.3f)
+                val combined = ArrayList<Short>()
+                val emotions = linkedSetOf<String>()
+
+                fun appendSilence(milliseconds: Int) {
+                    val count = (sampleRate.toLong() * milliseconds.coerceIn(0, 3000) / 1000L)
+                        .coerceAtMost(sampleRate.toLong() * 3L).toInt()
+                    repeat(count) { combined.add(0) }
+                }
+
+                segments.forEach { segment ->
+                    appendSilence(segment.pauseBeforeMs)
+                    val ids = frontend.sequenceForJapanese(segment.text)
+                    val audio = runVitsOnnx(model, ids)
+                    require(audio.isNotEmpty()) { "模型返回了空音频" }
+                    val rawPcm = ShortArray(audio.size) { i ->
+                        (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
+                    }
+                    val effectiveSpeed = ((segment.tempo ?: baseSpeed) / segment.lengthMultiplier)
+                        .coerceIn(0.5f, 1.3f)
+                    val stretched = if (kotlin.math.abs(effectiveSpeed - 1.0f) < 0.01f) rawPcm
+                        else timeStretchWsola(rawPcm, effectiveSpeed, sampleRate)
+                    stretched.forEach { combined.add(it) }
+                    appendSilence(segment.pauseAfterMs)
+                    segment.emotion?.let { emotions.add(it) }
+                }
+
+                val pcm = ShortArray(combined.size) { combined[it] }
+                require(pcm.isNotEmpty()) { "合成结果为空" }
                 val wav = encodeWav(pcm, sampleRate)
                 lastPcm = pcm
                 lastSampleRate = sampleRate
                 lastWav = wav
                 runOnUiThread {
-                    status.text = "合成成功 · ${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒 · ${"%.1f".format(speed)}×"
+                    val emotionNote = if (emotions.isNotEmpty())
+                        " · 已识别语气标签（模型暂不支持情绪音色控制）" else ""
+                    status.text = "合成成功 · ${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒$emotionNote"
                 }
             } catch (e: Throwable) {
                 runOnUiThread { status.text = "合成失败：${e.javaClass.simpleName}\n${e.message ?: "无详细错误"}" }
