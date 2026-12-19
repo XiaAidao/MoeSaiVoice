@@ -384,7 +384,7 @@ class MainActivity : AppCompatActivity() {
             background = rounded(panel, 14)
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(170)))
-        addText("代码示例：<Tempo=0.70> 等待…… <Länge=2> いやー！ <Pause=500>", 11f)
+        addText("代码示例：<Tempo=0.70>待って…… <Länge=2>いやー！ <Pause=500>", 11f)
         addText("注意：语气标签会被识别并从朗读文本中移除；当前 VITS 模型尚未提供真正的情绪控制输入。", 11f)
         val speedKey = "speech_speed_$selectedRole"
         val savedSpeed = prefs.getFloat(speedKey, 0.7f).coerceIn(0.5f, 1.3f)
@@ -842,7 +842,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val json = JSONObject(body)
-                if (json.optInt("responseStatus") != 200) {
+                if (json.optInt("responseStatus") != 200 || json.optBoolean("quotaFinished", false)) {
                     error(json.optString("responseDetails").ifBlank { "翻译服务暂不可用或已达到每日额度" })
                 }
                 val translated = json.optJSONObject("responseData")?.optString("translatedText").orEmpty()
