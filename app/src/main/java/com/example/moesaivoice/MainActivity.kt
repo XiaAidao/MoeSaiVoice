@@ -389,7 +389,8 @@ class MainActivity : AppCompatActivity() {
             background = rounded(panel, 14)
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(170)))
-        addText("代码示例：<Tempo=0.70>待って…… <Länge=2>いやー！ <Pause=500>", 11f)
+        addText("代码示例：<Tempo=0.70>待って…… <Pause=500>", 11f)
+        addText("语气代码：<Emotion=Happy>うれしい！ <Emotion=Sad>さみしい……", 11f)
         val autoDeliverySwitch = CheckBox(this).apply {
             text = "启用语气建议"
             setTextColor(fg)
@@ -407,7 +408,7 @@ class MainActivity : AppCompatActivity() {
             autoDeliveryButton.visibility = if (enabled) View.VISIBLE else View.GONE
             status.text = if (enabled) "自动建议已开启；只有点击按钮时才会生成建议。" else "自动建议已关闭；语气完全由你手动控制。"
         }
-        addText("语气代码会调整语速和停顿，不改变角色音色。", 11f)
+        addText("语气标签通过语速和停顿表现节奏差异，不改变角色音色。支持 Happy、Sad、Angry、Nervous、Shy、Surprised、Neutral。", 11f)
         val speedKey = "speech_speed_$selectedRole"
         if (!prefs.getBoolean("speed_default_080_migrated_$selectedRole", false)) {
             val oldSpeed = prefs.getFloat(speedKey, 0.7f)
@@ -1089,7 +1090,7 @@ class MainActivity : AppCompatActivity() {
                         else timeStretchWsola(rawPcm, effectiveSpeed, sampleRate)
                     stretched.forEach { combined.add(it) }
                     appendSilence((segment.pauseAfterMs + (rhythm?.pauseAfterMs ?: 0)).coerceAtMost(3000))
-                    segment.emotion?.let { emotions.add(it) }
+                    if (rhythm != null) segment.emotion?.let { emotions.add(it) }
                 }
 
                 val pcm = ShortArray(combined.size) { combined[it] }
