@@ -1,0 +1,39 @@
+name: Unpack Android source archive
+
+on:
+  push:
+    branches:
+      - anan-tts-dev
+    paths:
+      - 'MoeSaiVoice_Source_Fixed.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout development branch
+        uses: actions/checkout@v4
+        with:
+          ref: anan-tts-dev
+          persist-credentials: true
+
+      - name: Extract source archive
+        run: |
+          test -f MoeSaiVoice_Source_Fixed.zip
+          mkdir -p /tmp/moesai-source
+          unzip -q MoeSaiVoice_Source_Fixed.zip -d /tmp/moesai-source
+          test -f /tmp/moesai-source/settings.gradle.kts
+          cp -a /tmp/moesai-source/. .
+          git add .
+          if git diff --cached --quiet; then
+            echo "No extracted source changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Extract Android project source on development branch"
+          git push origin HEAD:anan-tts-dev
