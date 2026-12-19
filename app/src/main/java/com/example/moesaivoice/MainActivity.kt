@@ -385,6 +385,7 @@ class MainActivity : AppCompatActivity() {
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(170)))
         addText("代码示例：<Tempo=0.70>待って…… <Länge=2>いやー！ <Pause=500>", 11f)
+        addButton("自动语气建议（按标点调整节奏）") { suggestDeliveryMarkup() }
         addText("注意：语气标签会被识别并从朗读文本中移除；当前 VITS 模型尚未提供真正的情绪控制输入。", 11f)
         val speedKey = "speech_speed_$selectedRole"
         val savedSpeed = prefs.getFloat(speedKey, 0.7f).coerceIn(0.5f, 1.3f)
@@ -787,6 +788,28 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun suggestDeliveryMarkup() {
+        val raw = japaneseInput.text?.toString().orEmpty().trim()
+        if (raw.isBlank()) {
+            status.text = "请先输入或翻译日语文本。"
+            return
+        }
+        if (Regex("""<\\s*(Tempo|Emotion|Länge)\\s*=""", RegexOption.IGNORE_CASE).containsMatchIn(raw)) {
+            status.text = "检测到已有控制代码；为避免覆盖你的设置，本次没有自动添加。"
+            return
+        }
+        val (label, speed) = when {
+            raw.contains("…") || raw.contains("...") -> "迟疑" to "0.80"
+            raw.any { it == '！' || it == '!' } -> "强调" to "1.05"
+            raw.any { it == '？' || it == '?' } -> "疑问" to "0.92"
+            listOf("お願いします", "ください", "です", "ます").any { raw.contains(it) } -> "礼貌" to "0.92"
+            else -> "自然" to "0.95"
+        }
+        japaneseInput.setText("<Tempo=$speed>$raw</Tempo>")
+        japaneseInput.setSelection(japaneseInput.text.length)
+        status.text = "已给出「$label」节奏建议。它只调整语速，不会改变角色音色或实现真实情绪控制；可自行修改或删除代码。"
     }
 
     private fun translateChineseToJapanese() {
