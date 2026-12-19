@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun migrateDefaultSpeechSpeed() {
+        if (prefs.getInt("speech_speed_profile_version", 0) >= 2) return
         val editor = prefs.edit()
         roles.forEach { role ->
             val key = "speech_speed_${role.key}"
@@ -82,6 +83,7 @@ class MainActivity : AppCompatActivity() {
                 editor.putFloat(key, 0.7f)
             }
         }
+        editor.putInt("speech_speed_profile_version", 2)
         editor.apply()
     }
 
