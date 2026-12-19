@@ -23,11 +23,14 @@ class SplashActivity : AppCompatActivity() {
             setPadding(32, 32, 32, 32)
             setBackgroundColor(background)
         }
-        val icon = ImageView(this).apply {
-            setImageResource(R.drawable.majo_icon)
-            scaleType = ImageView.ScaleType.FIT_CENTER
+        val emblem = TextView(this).apply {
+            text = "M"
+            textSize = 64f
+            gravity = Gravity.CENTER
+            setTextColor(foreground)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
-        root.addView(icon, LinearLayout.LayoutParams(180, 180))
+        root.addView(emblem, LinearLayout.LayoutParams(180, 180))
         val name = TextView(this).apply {
             text = "MajoStimme"
             textSize = 28f
