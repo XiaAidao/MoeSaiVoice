@@ -289,8 +289,11 @@ class MainActivity : AppCompatActivity() {
             row.addView(use)
             val menu = TextView(this).apply {
                 text = "⋮"
-                textSize = 24f
+                textSize = 30f
+                typeface = Typeface.DEFAULT_BOLD
+                includeFontPadding = false
                 gravity = Gravity.CENTER
+                contentDescription = "角色菜单"
                 setTextColor(fg)
                 setPadding(dp(12), dp(4), dp(8), dp(4))
                 setOnClickListener { showRoleMenu(role) }
@@ -394,7 +397,7 @@ class MainActivity : AppCompatActivity() {
         }
         page.addView(autoDeliverySwitch, LinearLayout.LayoutParams(-1, -2))
         val autoDeliveryButton = Button(this).apply {
-            text = "生成一次语气建议（由你决定是否保留）"
+            text = "生成语气建议"
             visibility = if (autoDeliverySwitch.isChecked) View.VISIBLE else View.GONE
             setOnClickListener { suggestDeliveryMarkup() }
         }
@@ -404,7 +407,7 @@ class MainActivity : AppCompatActivity() {
             autoDeliveryButton.visibility = if (enabled) View.VISIBLE else View.GONE
             status.text = if (enabled) "自动建议已开启；只有点击按钮时才会生成建议。" else "自动建议已关闭；语气完全由你手动控制。"
         }
-        addText("建议只调整语速和停顿；当前模型不支持真实情绪音色控制。", 11f)
+        addText("语气代码会调整语速和停顿，不改变角色音色。", 11f)
         val speedKey = "speech_speed_$selectedRole"
         if (!prefs.getBoolean("speed_default_080_migrated_$selectedRole", false)) {
             val oldSpeed = prefs.getFloat(speedKey, 0.7f)
@@ -451,8 +454,16 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, dp(6))
         }
-        val menu = Button(this).apply {
+        val menu = TextView(this).apply {
             text = "⋮"
+            textSize = 30f
+            typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            minWidth = dp(58)
+            minHeight = dp(48)
+            setTextColor(fg)
+            contentDescription = "语音参数"
             setOnClickListener { showVoiceParameters() }
         }
         val generate = Button(this).apply {
@@ -1010,6 +1021,22 @@ class MainActivity : AppCompatActivity() {
         return chunks
     }
 
+    private data class EmotionRhythm(val speed: Float, val pauseAfterMs: Int)
+
+    private fun emotionRhythm(label: String?): EmotionRhythm? {
+        val key = label?.trim()?.lowercase() ?: return null
+        return when (key) {
+            "happy", "joy", "开心", "高兴", "愉快" -> EmotionRhythm(0.90f, 100)
+            "sad", "悲伤", "难过", "伤心" -> EmotionRhythm(0.74f, 260)
+            "angry", "anger", "生气", "愤怒" -> EmotionRhythm(0.92f, 120)
+            "nervous", "紧张", "慌张" -> EmotionRhythm(0.86f, 190)
+            "shy", "害羞", "腼腆" -> EmotionRhythm(0.76f, 220)
+            "surprised", "surprise", "惊讶", "吃惊" -> EmotionRhythm(1.05f, 150)
+            "neutral", "normal", "平静", "自然" -> EmotionRhythm(0.80f, 0)
+            else -> null
+        }
+    }
+
     private fun synthesizeSelectedRole() {
         val role = selectedRole
         val model = File(filesDir, "models/$role/model.onnx")
@@ -1051,12 +1078,17 @@ class MainActivity : AppCompatActivity() {
                     val rawPcm = ShortArray(audio.size) { i ->
                         (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
                     }
-                    val effectiveSpeed = ((segment.tempo ?: baseSpeed) / segment.lengthMultiplier)
+
+                    // Emotion tags affect rhythm only. WSOLA preserves pitch; no model
+                    // weights, pitch controls, or timbre processing are changed.
+                    val rhythm = emotionRhythm(segment.emotion)
+                    val selectedTempo = segment.tempo ?: rhythm?.speed ?: baseSpeed
+                    val effectiveSpeed = (selectedTempo / segment.lengthMultiplier)
                         .coerceIn(0.5f, 1.3f)
                     val stretched = if (kotlin.math.abs(effectiveSpeed - 1.0f) < 0.01f) rawPcm
                         else timeStretchWsola(rawPcm, effectiveSpeed, sampleRate)
                     stretched.forEach { combined.add(it) }
-                    appendSilence(segment.pauseAfterMs)
+                    appendSilence((segment.pauseAfterMs + (rhythm?.pauseAfterMs ?: 0)).coerceAtMost(3000))
                     segment.emotion?.let { emotions.add(it) }
                 }
 
@@ -1067,9 +1099,8 @@ class MainActivity : AppCompatActivity() {
                 lastSampleRate = sampleRate
                 lastWav = wav
                 runOnUiThread {
-                    val emotionNote = if (emotions.isNotEmpty())
-                        " · 已识别语气标签（模型暂不支持情绪音色控制）" else ""
-                    status.text = "合成成功 · ${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒$emotionNote"
+                    status.text = "合成成功 · ${"%.2f".format(pcm.size.toDouble() / sampleRate)} 秒" +
+                        if (emotions.isNotEmpty()) " · 已应用语气节奏" else ""
                 }
             } catch (e: Throwable) {
                 runOnUiThread { status.text = "合成失败：${e.javaClass.simpleName}\n${e.message ?: "无详细错误"}" }
