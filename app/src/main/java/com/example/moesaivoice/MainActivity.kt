@@ -27,6 +27,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.LongBuffer
+import java.nio.FloatBuffer
 import java.util.zip.ZipInputStream
 import kotlin.math.roundToInt
 
@@ -972,20 +973,69 @@ class MainActivity : AppCompatActivity() {
     private fun runVitsOnnx(model: File, ids: LongArray): FloatArray {
         val env = OrtEnvironment.getEnvironment()
         env.createSession(model.absolutePath).use { session ->
-            val x = OnnxTensor.createTensor(env, LongBuffer.wrap(ids), longArrayOf(1, ids.size.toLong()))
-            val lengths = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(ids.size.toLong())), longArrayOf(1))
-            val sid = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(0L)), longArrayOf(1))
-            x.use { inputX ->
-                lengths.use { inputLengths ->
-                    sid.use { speaker ->
-                        session.run(mapOf("x" to inputX, "x_lengths" to inputLengths, "sid" to speaker)).use { result ->
-                            val value = result.get("audio").orElseThrow { IllegalStateException("ONNX 输出缺少 audio") }.value
-                            @Suppress("UNCHECKED_CAST")
-                            val tensor = value as? Array<Array<FloatArray>> ?: error("ONNX audio 输出形状不匹配")
-                            require(tensor.isNotEmpty() && tensor[0].isNotEmpty()) { "ONNX audio 输出为空" }
-                            return tensor[0][0]
+            val inputs = LinkedHashMap<String, OnnxTensor>()
+            try {
+                val inputNames = session.inputNames
+                require("x" in inputNames) {
+                    "ONNX 输入不兼容：需要 x，实际输入为 ${inputNames.joinToString()}"
+                }
+
+                inputs["x"] = OnnxTensor.createTensor(
+                    env, LongBuffer.wrap(ids), longArrayOf(1, ids.size.toLong())
+                )
+
+                val lengthName = when {
+                    "x_length" in inputNames -> "x_length"
+                    "x_lengths" in inputNames -> "x_lengths"
+                    else -> error("ONNX 模型缺少 x_length/x_lengths 输入")
+                }
+                inputs[lengthName] = OnnxTensor.createTensor(
+                    env, LongBuffer.wrap(longArrayOf(ids.size.toLong())), longArrayOf(1)
+                )
+
+                if ("sid" in inputNames) {
+                    inputs["sid"] = OnnxTensor.createTensor(
+                        env, LongBuffer.wrap(longArrayOf(0L)), longArrayOf(1)
+                    )
+                }
+
+                // Exported VITS models expose these inference controls as separate inputs.
+                listOf("noise_scale", "length_scale", "noise_scale_w").forEach { name ->
+                    if (name in inputNames) {
+                        inputs[name] = OnnxTensor.createTensor(
+                            env, FloatBuffer.wrap(floatArrayOf(1.0f)), longArrayOf(1)
+                        )
+                    }
+                }
+
+                val unsupported = inputNames - inputs.keys
+                require(unsupported.isEmpty()) {
+                    "ONNX 模型包含暂不支持的输入：${unsupported.joinToString()}"
+                }
+
+                session.run(inputs).use { result ->
+                    val outputName = session.outputNames.firstOrNull()
+                        ?: error("ONNX 模型没有输出节点")
+                    val value = result.get(outputName).orElseThrow {
+                        IllegalStateException("ONNX 输出缺失：$outputName")
+                    }.value
+
+                    val samples = ArrayList<Float>()
+                    fun collectFloats(item: Any?) {
+                        when (item) {
+                            is FloatArray -> item.forEach { samples.add(it) }
+                            is Array<*> -> item.forEach { collectFloats(it) }
+                            is Number -> samples.add(item.toFloat())
+                            else -> error("ONNX 音频输出类型不支持：${item?.javaClass?.name ?: "null"}")
                         }
                     }
+                    collectFloats(value)
+                    require(samples.isNotEmpty()) { "ONNX 音频输出为空" }
+                    return samples.toFloatArray()
+                }
+            } finally {
+                inputs.values.forEach { tensor ->
+                    try { tensor.close() } catch (_: Throwable) {}
                 }
             }
         }
