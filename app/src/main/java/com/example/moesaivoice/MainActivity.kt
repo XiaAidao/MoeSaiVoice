@@ -1022,18 +1022,18 @@ class MainActivity : AppCompatActivity() {
         return chunks
     }
 
-    private data class EmotionRhythm(val speed: Float, val pauseAfterMs: Int)
+    private data class EmotionRhythm(val speedMultiplier: Float, val pauseAfterMs: Int)
 
     private fun emotionRhythm(label: String?): EmotionRhythm? {
         val key = label?.trim()?.lowercase() ?: return null
         return when (key) {
-            "happy", "joy", "开心", "高兴", "愉快" -> EmotionRhythm(0.90f, 100)
-            "sad", "悲伤", "难过", "伤心" -> EmotionRhythm(0.74f, 260)
-            "angry", "anger", "生气", "愤怒" -> EmotionRhythm(0.92f, 120)
-            "nervous", "紧张", "慌张" -> EmotionRhythm(0.86f, 190)
-            "shy", "害羞", "腼腆" -> EmotionRhythm(0.76f, 220)
-            "surprised", "surprise", "惊讶", "吃惊" -> EmotionRhythm(1.05f, 150)
-            "neutral", "normal", "平静", "自然" -> EmotionRhythm(0.80f, 0)
+            "happy", "joy", "开心", "高兴", "愉快" -> EmotionRhythm(1.10f, 100)
+            "sad", "悲伤", "难过", "伤心" -> EmotionRhythm(0.90f, 260)
+            "angry", "anger", "生气", "愤怒" -> EmotionRhythm(1.12f, 120)
+            "nervous", "紧张", "慌张" -> EmotionRhythm(0.95f, 190)
+            "shy", "害羞", "腼腆" -> EmotionRhythm(0.90f, 220)
+            "surprised", "surprise", "惊讶", "吃惊" -> EmotionRhythm(1.20f, 150)
+            "neutral", "normal", "平静", "自然" -> EmotionRhythm(1.00f, 0)
             else -> null
         }
     }
@@ -1083,7 +1083,7 @@ class MainActivity : AppCompatActivity() {
                     // Emotion tags affect rhythm only. WSOLA preserves pitch; no model
                     // weights, pitch controls, or timbre processing are changed.
                     val rhythm = emotionRhythm(segment.emotion)
-                    val selectedTempo = segment.tempo ?: rhythm?.speed ?: baseSpeed
+                    val selectedTempo = segment.tempo ?: (baseSpeed * (rhythm?.speedMultiplier ?: 1.0f))
                     val effectiveSpeed = (selectedTempo / segment.lengthMultiplier)
                         .coerceIn(0.5f, 1.3f)
                     val stretched = if (kotlin.math.abs(effectiveSpeed - 1.0f) < 0.01f) rawPcm
