@@ -55,6 +55,9 @@ class MainActivity : AppCompatActivity() {
     private val requestSave = 4103
     private val requestBackground = 4104
     private val requestTranslationPack = 4105
+    private val requestHyMtModel = 4106
+    @Volatile private var hyMtHandle: Long = 0L
+    private val hyMtLock = Any()
     @Volatile private var lastWav: ByteArray? = null
     @Volatile private var lastPcm: ShortArray? = null
     @Volatile private var lastSampleRate = 22050
@@ -618,6 +621,9 @@ class MainActivity : AppCompatActivity() {
         intro.addView(makeText("从手机文件中选择翻译包。应用会检查包清单、模型格式、推理引擎声明、语言和必要资源；不会仅凭扩展名就把模型标记为可用。", 13f))
         page.addView(intro, LinearLayout.LayoutParams(-1, -2))
         addGap(10)
+        addButton("＋ 导入 HY-MT GGUF 模型（本地翻译）") { chooseHyMtModel() }
+        val activeHyMt = File(filesDir, "translation/Hy-MT.gguf")
+        addText(if (activeHyMt.isFile) "本地模型：已导入（${activeHyMt.length() / (1024 * 1024)} MB）" else "本地模型：尚未导入", 12f)
         addButton("＋ 导入翻译包（自动识别）") { chooseTranslationPack() }
         addGap(8)
         addText("已导入的翻译包", 16f, true)
@@ -658,6 +664,15 @@ class MainActivity : AppCompatActivity() {
         addGap(8)
         addText("当前导入器接受 ZIP 格式的 MoeSaiVoice 翻译包。包内需包含 manifest.json、模型文件及相应 tokenizer 资源。GGUF / ONNX 会自动识别；模型架构与运行引擎仍需匹配。", 11f)
         addText("注意：识别并保存不等于已经可以翻译。只有对应推理引擎和翻译适配器完成接入后，模型才会显示为可运行。", 11f)
+    }
+
+    private fun chooseHyMtModel() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, "选择 Hy-MT GGUF 模型")
+        }
+        startActivityForResult(intent, requestHyMtModel)
     }
 
     private fun chooseTranslationPack() {
@@ -822,7 +837,53 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Android")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == requestTranslationPack && resultCode == Activity.RESULT_OK) {
+        if (requestCode == requestHyMtModel && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            Thread {
+                try {
+                    val dir = File(filesDir, "translation").apply { mkdirs() }
+                    val temp = File(dir, "Hy-MT.gguf.importing")
+                    val target = File(dir, "Hy-MT.gguf")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        temp.outputStream().buffered().use { output ->
+                            val buffer = ByteArray(1024 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= 6L * 1024 * 1024 * 1024) { "模型文件超过 6 GB" }
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    } ?: error("无法读取所选模型")
+                    require(temp.length() > 1024L * 1024) { "模型文件过小，可能不是有效 GGUF" }
+                    java.io.RandomAccessFile(temp, "r").use { file ->
+                        val magic = ByteArray(4)
+                        file.readFully(magic)
+                        require(String(magic, Charsets.US_ASCII) == "GGUF") { "文件头不是 GGUF，无法作为 HY-MT 模型加载" }
+                    }
+                    synchronized(hyMtLock) {
+                        if (hyMtHandle != 0L) {
+                            try { HyMtNative().nativeRelease(hyMtHandle) } catch (_: Exception) {}
+                            hyMtHandle = 0L
+                        }
+                        check(temp.renameTo(target)) { "无法保存模型文件" }
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this, "HY-MT GGUF 已导入。首次翻译时会加载模型。", Toast.LENGTH_LONG).show()
+                        showTranslationPacks()
+                    }
+                } catch (e: Exception) {
+                    File(filesDir, "translation/Hy-MT.gguf.importing").delete()
+                    runOnUiThread {
+                        AlertDialog.Builder(this).setTitle("本地模型导入失败")
+                            .setMessage(e.message ?: "无法导入 GGUF 模型")
+                            .setPositiveButton("确定", null).show()
+                    }
+                }
+            }.start()
+        } else if (requestCode == requestTranslationPack && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
             try {
                 val result = TranslationPackManager(this).importZip(uri)
@@ -938,35 +999,65 @@ class MainActivity : AppCompatActivity() {
             status.text = "请先输入中文原文。"
             return
         }
-        val startTranslation = {
-            status.text = "正在翻译为日语……"
-            Thread {
-                try {
-                    val translated = translateWithMyMemory(source)
-                    runOnUiThread {
-                        japaneseInput.setText(translated)
-                        status.text = "翻译完成，请检查并修改日语译文后再合成。"
+        status.text = "正在尝试本地 HY-MT 翻译……"
+        Thread {
+            try {
+                val model = File(filesDir, "translation/Hy-MT.gguf")
+                require(model.isFile) { "尚未导入本地 HY-MT GGUF 模型" }
+                val translated = synchronized(hyMtLock) {
+                    if (hyMtHandle == 0L) {
+                        hyMtHandle = HyMtNative().nativeLoad(model.absolutePath, 4)
                     }
-                } catch (e: Exception) {
-                    runOnUiThread {
-                        status.text = "翻译失败：${e.message ?: e.javaClass.simpleName}。你仍可手动输入日语译文。"
-                    }
+                    HyMtNative().nativeTranslate(hyMtHandle, source, "Japanese")
                 }
-            }.start()
-        }
-        if (!prefs.getBoolean("translation_privacy_consent", false)) {
-            AlertDialog.Builder(this)
-                .setTitle("在线翻译说明")
-                .setMessage("翻译功能会将你输入的中文发送给 MyMemory 翻译服务处理。匿名使用额度为每天约 5000 个字符；翻译质量可能需要人工检查。是否继续？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("继续") { _, _ ->
-                    prefs.edit().putBoolean("translation_privacy_consent", true).apply()
-                    startTranslation()
+                require(translated.isNotBlank()) { "本地模型没有返回译文" }
+                runOnUiThread {
+                    japaneseInput.setText(translated)
+                    status.text = "本地 HY-MT 翻译完成（文本未发送到网络）。请检查译文。"
                 }
-                .show()
-        } else {
-            startTranslation()
-        }
+            } catch (localError: Exception) {
+                runOnUiThread {
+                    status.text = "本地翻译不可用：${localError.message ?: localError.javaClass.simpleName}"
+                    askOnlineTranslation(source)
+                }
+            }
+        }.start()
+    }
+
+    private fun askOnlineTranslation(source: String) {
+        AlertDialog.Builder(this)
+            .setTitle("使用在线翻译作为备用？")
+            .setMessage("本地 HY-MT 模型未导入或加载失败。若继续，中文原文会发送给 MyMemory 在线服务处理；取消则保持本地，不会发送文本。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("在线翻译") { _, _ ->
+                if (!prefs.getBoolean("translation_privacy_consent", false)) {
+                    AlertDialog.Builder(this)
+                        .setTitle("在线翻译隐私说明")
+                        .setMessage("只有你明确同意后，应用才会把输入内容发送给 MyMemory。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("同意并翻译") { _, _ ->
+                            prefs.edit().putBoolean("translation_privacy_consent", true).apply()
+                            runOnlineTranslation(source)
+                        }.show()
+                } else runOnlineTranslation(source)
+            }.show()
+    }
+
+    private fun runOnlineTranslation(source: String) {
+        status.text = "正在使用 MyMemory 在线翻译……"
+        Thread {
+            try {
+                val translated = translateWithMyMemory(source)
+                runOnUiThread {
+                    japaneseInput.setText(translated)
+                    status.text = "MyMemory 在线翻译完成，请检查译文。"
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "在线翻译失败：${e.message ?: e.javaClass.simpleName}。你仍可手动输入日语。"
+                }
+            }
+        }.start()
     }
 
     private fun translateWithMyMemory(source: String): String {
