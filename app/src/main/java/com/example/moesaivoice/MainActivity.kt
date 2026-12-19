@@ -80,6 +80,23 @@ class MainActivity : AppCompatActivity() {
         else checkModelIntegrity()
     }
 
+    override fun onDestroy() {
+        // Release the native HY-MT engine when this Activity is permanently destroyed.
+        // Keep the lock shared with translation/model replacement to avoid racing JNI calls.
+        synchronized(hyMtLock) {
+            if (hyMtHandle != 0L) {
+                try {
+                    HyMtNative().nativeRelease(hyMtHandle)
+                } catch (_: Exception) {
+                    // Native cleanup must not prevent Activity teardown.
+                } finally {
+                    hyMtHandle = 0L
+                }
+            }
+        }
+        super.onDestroy()
+    }
+
     private fun migrateDefaultSpeechSpeed() {
         if (prefs.getInt("speech_speed_profile_version", 0) >= 2) return
         val editor = prefs.edit()
