@@ -39,7 +39,7 @@ set(HYMT_BUILD_TESTS OFF CACHE BOOL "Do not build HY-MT tests in Android app" FO
 FetchContent_Declare(
     hymt_cpp
     GIT_REPOSITORY https://github.com/touken928/hymt.cpp.git
-    GIT_TAG 8d7589568de954426330e926daf9b554260d45e5
+    GIT_TAG c13c4ae5238c8ec603145359411947cf600cfd5c
     GIT_SUBMODULES_RECURSE TRUE
     GIT_SHALLOW FALSE
 )
