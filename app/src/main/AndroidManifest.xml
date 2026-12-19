@@ -3,8 +3,8 @@
     <application
         android:allowBackup="false"
         android:label="MajoStimme"
-        android:icon="@drawable/ic_launcher_vector"
-        android:roundIcon="@drawable/ic_launcher_vector"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher"
         android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="false" />
         <activity android:name=".SplashActivity" android:exported="true" android:theme="@style/SplashTheme">
