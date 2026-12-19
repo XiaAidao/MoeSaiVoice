@@ -372,10 +372,10 @@ class MainActivity : AppCompatActivity() {
         page.addView(chineseInput, LinearLayout.LayoutParams(-1, dp(112)))
         addButton("翻译为日语") { translateChineseToJapanese() }
         addGap(4)
-        addText("日语译文（可修改，也可加入德语控制代码）", 14f, true)
+        addText("日语译文", 14f, true)
         japaneseInput = EditText(this).apply {
             setText("")
-            hint = "翻译结果会显示在这里；也可以直接输入日语"
+            hint = "翻译结果会显示在这里，也可以直接输入日语"
             minLines = 5
             maxLines = 10
             gravity = Gravity.TOP
@@ -388,7 +388,7 @@ class MainActivity : AppCompatActivity() {
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(170)))
         addText("代码示例：<Tempo=0.70>待って…… <Länge=2>いやー！ <Pause=500>", 11f)
         val autoDeliverySwitch = CheckBox(this).apply {
-            text = "启用自动语气建议（默认关闭）"
+            text = "启用语气建议"
             setTextColor(fg)
             isChecked = prefs.getBoolean("auto_delivery_enabled", false)
         }
@@ -404,9 +404,16 @@ class MainActivity : AppCompatActivity() {
             autoDeliveryButton.visibility = if (enabled) View.VISIBLE else View.GONE
             status.text = if (enabled) "自动建议已开启；只有点击按钮时才会生成建议。" else "自动建议已关闭；语气完全由你手动控制。"
         }
-        addText("关闭时不会自动判断或修改文本。语气标签目前只作外部节奏控制，不代表模型具备真实情绪输入。", 11f)
+        addText("建议只调整语速和停顿；当前模型不支持真实情绪音色控制。", 11f)
         val speedKey = "speech_speed_$selectedRole"
-        val savedSpeed = prefs.getFloat(speedKey, 0.7f).coerceIn(0.5f, 1.3f)
+        if (!prefs.getBoolean("speed_default_080_migrated_$selectedRole", false)) {
+            val oldSpeed = prefs.getFloat(speedKey, 0.7f)
+            if (!prefs.contains(speedKey) || kotlin.math.abs(oldSpeed - 0.7f) < 0.001f) {
+                prefs.edit().putFloat(speedKey, 0.8f).apply()
+            }
+            prefs.edit().putBoolean("speed_default_080_migrated_$selectedRole", true).apply()
+        }
+        val savedSpeed = prefs.getFloat(speedKey, 0.8f).coerceIn(0.5f, 1.3f)
         val speedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         speedRow.addView(makeText("语速", 14f, true), LinearLayout.LayoutParams(dp(54), -2))
         speedLabel = makeText(String.format(java.util.Locale.US, "%.2f×", savedSpeed), 14f, true)
@@ -426,7 +433,7 @@ class MainActivity : AppCompatActivity() {
         }
         speedRow.addView(speedSeek, LinearLayout.LayoutParams(0, -2, 1f))
         page.addView(speedRow, LinearLayout.LayoutParams(-1, -2))
-        addText("0.50× 更慢　　0.70× 推荐　　1.00× 原速　　1.30× 更快", 11f)
+        addText("0.50× 更慢　　0.80× 推荐　　1.00× 原速　　1.30× 更快", 11f)
         status = makeText("输入中文后可翻译，或直接编辑日语译文。", 12f)
         page.addView(status)
         japaneseInput.addTextChangedListener(object : android.text.TextWatcher {
@@ -900,16 +907,17 @@ class MainActivity : AppCompatActivity() {
             status.text = "检测到已有控制代码；为避免覆盖你的设置，本次没有自动添加。"
             return
         }
-        val (label, speed) = when {
-            raw.contains("…") || raw.contains("...") -> "迟疑" to "0.80"
-            raw.any { it == '！' || it == '!' } -> "强调" to "1.05"
-            raw.any { it == '？' || it == '?' } -> "疑问" to "0.92"
-            listOf("お願いします", "ください", "です", "ます").any { raw.contains(it) } -> "礼貌" to "0.92"
-            else -> "自然" to "0.95"
+        val (label, speed, pause) = when {
+            raw.contains("…") || raw.contains("...") -> Triple("迟疑", "0.78", 320)
+            raw.any { it == '！' || it == '!' } -> Triple("强调", "1.08", 180)
+            raw.any { it == '？' || it == '?' } -> Triple("疑问", "0.90", 180)
+            listOf("お願いします", "ください", "です", "ます").any { raw.contains(it) } -> Triple("礼貌", "0.88", 140)
+            else -> Triple("自然", "0.95", 80)
         }
-        japaneseInput.setText("<Tempo=$speed>$raw</Tempo>")
+        val pauseTag = if (pause > 0) "<Pause=$pause>" else ""
+        japaneseInput.setText("<Tempo=$speed>$raw</Tempo>$pauseTag")
         japaneseInput.setSelection(japaneseInput.text.length)
-        status.text = "已给出「$label」节奏建议。它只调整语速，不会改变角色音色或实现真实情绪控制；可自行修改或删除代码。"
+        status.text = "已添加「$label」节奏建议：语速 $speed×，句尾停顿 \${pause}ms。它会改变节奏，但不能让模型产生真实情绪音色。你可以继续修改或删除控制代码。"
     }
 
     private fun translateChineseToJapanese() {
@@ -1025,7 +1033,7 @@ class MainActivity : AppCompatActivity() {
                 val config = JSONObject(configFile.readText())
                 val frontend = JapaneseVitsFrontend(config, openJtalk)
                 val sampleRate = config.optJSONObject("data")?.optInt("sampling_rate", 22050) ?: 22050
-                val baseSpeed = prefs.getFloat("speech_speed_$role", 0.7f).coerceIn(0.5f, 1.3f)
+                val baseSpeed = prefs.getFloat("speech_speed_$role", 0.8f).coerceIn(0.5f, 1.3f)
                 val combined = ArrayList<Short>()
                 val emotions = linkedSetOf<String>()
 
