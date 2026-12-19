@@ -618,11 +618,18 @@ class MainActivity : AppCompatActivity() {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = rounded(panel, 16)
             val custom = prefs.getString("custom_disclaimer_background", null)
+            val fallbackBackground = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (dark) intArrayOf(0xFF302536.toInt(), 0xFF17121B.toInt())
+                else intArrayOf(0xFFF0DCE9.toInt(), 0xFFD9DDF0.toInt())
+            ).apply { cornerRadius = dp(16).toFloat() }
             try {
                 if (custom != null) setImageURI(Uri.parse(custom))
-                else setImageResource(if (dark) R.drawable.disclaimer_dark else R.drawable.disclaimer_light)
+                else setImageDrawable(null)
+                if (custom == null) background = fallbackBackground
             } catch (_: Exception) {
-                setImageResource(if (dark) R.drawable.disclaimer_dark else R.drawable.disclaimer_light)
+                setImageDrawable(null)
+                background = fallbackBackground
             }
             contentDescription = "MajoStimme 免责声明横幅"
             setOnClickListener { showDisclaimerBannerFullscreen(this) }
