@@ -2,6 +2,9 @@ name: Build MoeSaiVoice development APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - majo-stimme-v1.1.0
 permissions:
   contents: read
 
