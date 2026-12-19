@@ -14,8 +14,9 @@ import java.util.zip.ZipFile
  *   manifest.json at ZIP root
  *   format = "moesai-translation-pack"
  *   version = 1
- *   id, name, backend ("llama.cpp" or "onnxruntime"), model, languages[]
+ *   id, name, backend ("hymt.cpp" for Hy-MT GGUF, or "onnxruntime" for ONNX), model, languages[]
  *   ONNX packages must also declare tokenizer (file or directory prefix).
+ *   Hy-MT3 GGUF packages use hymt.cpp, not llama.cpp.
  *
  * Importing is deliberately separate from inference: a recognized package is
  * not advertised as runnable until a matching translation adapter is present.
@@ -108,9 +109,9 @@ class TranslationPackManager(private val context: Context) {
 
                 val extension = modelPath.substringAfterLast('.', "").lowercase()
                 val inferredBackend = when (extension) {
-                    "gguf" -> "llama.cpp"
+                    "gguf" -> "hymt.cpp"
                     "onnx" -> "onnxruntime"
-                    else -> error("暂不识别 .$extension 模型格式。当前自动识别规则支持 GGUF 与 ONNX 容器；模型结构仍需匹配对应推理适配器。")
+                    else -> error("暂不识别 .$extension 模型格式。当前自动识别规则支持 Hy-MT GGUF 与 ONNX 容器；模型结构仍需匹配对应推理适配器。")
                 }
                 val backend = json.optString("backend", inferredBackend).trim()
                 require(backend == inferredBackend) {
@@ -140,7 +141,7 @@ class TranslationPackManager(private val context: Context) {
                 val pack = Pack(
                     id, name, extension.uppercase(), backend, languages, license, source,
                     stored.name, false,
-                    "包结构已识别并导入；当前版本尚未接入该翻译模型的推理适配器，因此不能开始本地翻译。"
+                    "模型包已识别并保存；只有完成对应推理适配器和端到端验证后才会启用本地翻译。"
                 )
                 File(tempDir, "pack.json").writeText(toJson(pack).toString(), Charsets.UTF_8)
                 if (targetDir.exists()) targetDir.deleteRecursively()
