@@ -354,19 +354,20 @@ class MainActivity : AppCompatActivity() {
             background = rounded(panel, 14)
         }
         page.addView(japaneseInput, LinearLayout.LayoutParams(-1, dp(220)))
-        val savedSpeed = prefs.getFloat("speech_speed", 1.0f).coerceIn(0.7f, 1.3f)
+        val speedKey = "speech_speed_$selectedRole"
+        val savedSpeed = prefs.getFloat(speedKey, 0.8f).coerceIn(0.5f, 1.3f)
         val speedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         speedRow.addView(makeText("语速", 14f, true), LinearLayout.LayoutParams(dp(54), -2))
-        speedLabel = makeText(String.format(java.util.Locale.US, "%.1f×", savedSpeed), 14f, true)
-        speedRow.addView(speedLabel, LinearLayout.LayoutParams(dp(54), -2))
+        speedLabel = makeText(String.format(java.util.Locale.US, "%.2f×", savedSpeed), 14f, true)
+        speedRow.addView(speedLabel, LinearLayout.LayoutParams(dp(64), -2))
         val speedSeek = SeekBar(this).apply {
-            max = 60
-            progress = ((savedSpeed - 0.7f) * 100f).roundToInt().coerceIn(0, 60)
+            max = 16
+            progress = ((savedSpeed - 0.5f) / 0.05f).roundToInt().coerceIn(0, 16)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    val value = 0.7f + progress / 100f
-                    speedLabel?.text = String.format(java.util.Locale.US, "%.1f×", value)
-                    prefs.edit().putFloat("speech_speed", value).apply()
+                    val value = 0.5f + progress * 0.05f
+                    speedLabel?.text = String.format(java.util.Locale.US, "%.2f×", value)
+                    prefs.edit().putFloat(speedKey, value).apply()
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -374,7 +375,7 @@ class MainActivity : AppCompatActivity() {
         }
         speedRow.addView(speedSeek, LinearLayout.LayoutParams(0, -2, 1f))
         page.addView(speedRow, LinearLayout.LayoutParams(-1, -2))
-        addText("0.7× 较慢　　1.0× 原速　　1.3× 较快", 11f)
+        addText("0.50× 更慢　　0.80× 推荐　　1.00× 原速　　1.30× 更快", 11f)
         status = makeText("请输入文本", 12f)
         page.addView(status)
         japaneseInput.addTextChangedListener(object : android.text.TextWatcher {
@@ -781,7 +782,7 @@ class MainActivity : AppCompatActivity() {
                 val audio = runVitsOnnx(model, ids)
                 require(audio.isNotEmpty()) { "模型返回了空音频" }
                 val rawPcm = ShortArray(audio.size) { i -> (audio[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort() }
-                val speed = prefs.getFloat("speech_speed", 1.0f).coerceIn(0.7f, 1.3f)
+                val speed = prefs.getFloat("speech_speed_$role", 0.8f).coerceIn(0.5f, 1.3f)
                 val pcm = if (kotlin.math.abs(speed - 1.0f) < 0.01f) rawPcm else timeStretchWsola(rawPcm, speed, sampleRate)
                 val wav = encodeWav(pcm, sampleRate)
                 lastPcm = pcm
@@ -820,7 +821,7 @@ class MainActivity : AppCompatActivity() {
 
     // WSOLA time stretching: adjust duration while approximately preserving pitch.
     private fun timeStretchWsola(input: ShortArray, speed: Float, sampleRate: Int): ShortArray {
-        val rate = speed.coerceIn(0.7f, 1.3f)
+        val rate = speed.coerceIn(0.5f, 1.3f)
         if (input.size <= 0 || kotlin.math.abs(rate - 1.0f) < 0.01f) return input
 
         val window = (sampleRate * 0.032).roundToInt().coerceAtLeast(256)
